@@ -228,6 +228,42 @@ async function OrderDetailsContent({
                   })}
                 </div>
               )}
+
+              {order.statusHistory.length > 0 && (
+                <div className="mt-6 border-t border-[#E4E4E7] pt-5">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#71717A]">
+                    Status History
+                  </h3>
+                  <ul className="mt-3 space-y-2.5 text-xs">
+                    {order.statusHistory.map((entry, idx) => (
+                      <li
+                        key={`${entry.status}-${entry.changedAt}-${idx}`}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E4E4E7] bg-[#F8F8F8] px-3.5 py-2"
+                      >
+                        <div>
+                          <span className="font-bold text-[#18181B]">
+                            {formatOrderStatusLabel(entry.status)}
+                          </span>
+                          {entry.note && (
+                            <span className="ml-2 text-[#71717A]">
+                              — {entry.note}
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[#71717A]">
+                          {new Date(entry.changedAt).toLocaleString("en-IN", {
+                            day: "2-digit",
+                            month: "short",
+                            year: "numeric",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </section>
 
             {/* Ordered Products Snapshot */}
@@ -369,6 +405,7 @@ async function OrderDetailsContent({
             <OrderActionsClient
               orderId={order.id}
               orderStatus={order.orderStatus}
+              deliveredAt={order.deliveredAt}
             />
 
             {/* Support */}

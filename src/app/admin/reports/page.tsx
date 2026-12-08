@@ -1,71 +1,37 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { connection } from "next/server";
 import { requireAdmin } from "@/lib/auth-helpers";
-import { connectDB } from "@/lib/mongodb";
 import {
   formatOrderStatusLabel,
   ORDER_STATUS_BADGE_STYLES,
   ORDER_STATUSES,
 } from "@/lib/order-status";
-import Order from "@/models/Order";
-import Product from "@/models/Product";
-import RevenueEntry from "@/models/RevenueEntry";
+import {
+  getAdminRevenueReport,
+  type ReportDateRange,
+} from "@/lib/orders-service";
 
-export default async function AdminReportsPage() {
+const RANGE_OPTIONS: Array<{ value: ReportDateRange; label: string }> = [
+  { value: "7d", label: "Last 7 Days" },
+  { value: "30d", label: "Last 30 Days" },
+  { value: "90d", label: "Last 90 Days" },
+  { value: "all", label: "All Time" },
+];
+
+async function ReportsContent({
+  searchParams,
+}: {
+  searchParams: Promise<{ range?: string }>;
+}) {
   await connection();
   await requireAdmin("/admin/reports");
-  await connectDB();
-
-  const [allOrders, revenueEntries, activeProductsCount] = await Promise.all([
-    Order.find({})
-      .select(
-        "orderNumber orderStatus paymentStatus total subtotal createdAt items"
-      )
-      .sort({ createdAt: -1 })
-      .lean(),
-    RevenueEntry.find({}).sort({ createdAt: -1 }).limit(15).lean(),
-    Product.countDocuments({ isActive: true }),
-  ]);
-
-  let deliveredRevenue = 0;
-  let pendingCodPipeline = 0;
-  let deliveredCount = 0;
-  let cancelledOrRejectedCount = 0;
-  const statusCounts: Record<string, number> = {};
-
-  for (const status of ORDER_STATUSES) {
-    statusCounts[status] = 0;
-  }
-
-  for (const order of allOrders) {
-    statusCounts[order.orderStatus] = (statusCounts[order.orderStatus] ?? 0) + 1;
-
-    if (order.orderStatus === "DELIVERED") {
-      deliveredRevenue += order.total;
-      deliveredCount += 1;
-    } else if (
-      order.orderStatus === "PENDING" ||
-      order.orderStatus === "CONFIRMED" ||
-      order.orderStatus === "SHIPPED"
-    ) {
-      pendingCodPipeline += order.total;
-    } else if (
-      order.orderStatus === "CANCELLED" ||
-      order.orderStatus === "REJECTED" ||
-      order.orderStatus === "RETURNED"
-    ) {
-      cancelledOrRejectedCount += 1;
-    }
-  }
-
-  const netLedgerAmount = revenueEntries.reduce(
-    (sum, entry) => sum + entry.amount,
-    0
-  );
+  const resolvedParams = await searchParams;
+  const report = await getAdminRevenueReport(resolvedParams.range);
 
   return (
     <div className="space-y-8">
-      {/* Header */}
+      {/* Header + Date Range Switcher */}
       <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#E4E4E7] bg-[#F8F8F8] p-6 sm:p-8">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.25em] text-amber-600">
@@ -80,25 +46,73 @@ export default async function AdminReportsPage() {
           </p>
         </div>
 
-        <Link
-          href="/admin/orders"
-          className="rounded-lg bg-[#FBBF24] px-5 py-2.5 text-sm font-semibold text-black transition hover:bg-amber-300"
-        >
-          Manage Orders →
-        </Link>
+        <div className="flex flex-wrap items-center gap-3">
+          <nav
+            aria-label="Report date range"
+            className="flex flex-wrap gap-1.5 rounded-xl border border-[#E4E4E7] bg-white p-1"
+          >
+            {RANGE_OPTIONS.map((option) => {
+              const active = report.range === option.value;
+              return (
+                <Link
+                  key={option.value}
+                  href={`/admin/reports?range=${option.value}`}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    active
+                      ? "bg-[#FBBF24] text-black"
+                      : "text-[#71717A] hover:text-[#18181B]"
+                  }`}
+                >
+                  {option.label}
+                </Link>
+              );
+            })}
+          </nav>
+
+          <Link
+            href="/admin/orders"
+            className="rounded-lg bg-[#18181B] px-4 py-2 text-xs font-semibold text-white transition hover:bg-zinc-800"
+          >
+            Manage Orders →
+          </Link>
+        </div>
       </section>
 
       {/* Primary KPI Cards */}
-      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <div className="rounded-2xl border border-[#E4E4E7] bg-white p-5">
           <p className="text-xs font-semibold uppercase tracking-wider text-[#71717A]">
-            Delivered COD Revenue
+            Net Ledger Revenue
           </p>
-          <p className="mt-2 text-3xl font-bold text-emerald-700">
-            ₹{deliveredRevenue.toLocaleString("en-IN")}
+          <p className="mt-2 text-2xl font-bold text-emerald-700 sm:text-3xl">
+            ₹{report.netRevenue.toLocaleString("en-IN")}
           </p>
           <p className="mt-2 text-xs text-[#71717A]">
-            {deliveredCount} delivered order(s)
+            Sales minus refunds ({RANGE_OPTIONS.find((r) => r.value === report.range)?.label})
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-[#E4E4E7] bg-white p-5">
+          <p className="text-xs font-semibold uppercase tracking-wider text-[#71717A]">
+            Gross COD Sales
+          </p>
+          <p className="mt-2 text-2xl font-bold text-[#18181B] sm:text-3xl">
+            ₹{report.grossSales.toLocaleString("en-IN")}
+          </p>
+          <p className="mt-2 text-xs text-[#71717A]">
+            {report.saleCount} sale ledger entry(s)
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-[#E4E4E7] bg-white p-5">
+          <p className="text-xs font-semibold uppercase tracking-wider text-[#71717A]">
+            Refunds Deducted
+          </p>
+          <p className="mt-2 text-2xl font-bold text-red-600 sm:text-3xl">
+            -₹{report.totalRefunds.toLocaleString("en-IN")}
+          </p>
+          <p className="mt-2 text-xs text-[#71717A]">
+            {report.refundCount} returned order refund(s)
           </p>
         </div>
 
@@ -106,8 +120,8 @@ export default async function AdminReportsPage() {
           <p className="text-xs font-semibold uppercase tracking-wider text-[#71717A]">
             Active COD Pipeline
           </p>
-          <p className="mt-2 text-3xl font-bold text-amber-600">
-            ₹{pendingCodPipeline.toLocaleString("en-IN")}
+          <p className="mt-2 text-2xl font-bold text-amber-600 sm:text-3xl">
+            ₹{report.pendingCodPipeline.toLocaleString("en-IN")}
           </p>
           <p className="mt-2 text-xs text-[#71717A]">
             Pending, confirmed &amp; shipped
@@ -116,24 +130,15 @@ export default async function AdminReportsPage() {
 
         <div className="rounded-2xl border border-[#E4E4E7] bg-white p-5">
           <p className="text-xs font-semibold uppercase tracking-wider text-[#71717A]">
-            Total Orders
+            Orders in Range
           </p>
-          <p className="mt-2 text-3xl font-bold text-[#18181B]">
-            {allOrders.length}
+          <p className="mt-2 text-2xl font-bold text-[#18181B] sm:text-3xl">
+            {report.totalOrders}
           </p>
           <p className="mt-2 text-xs text-[#71717A]">
-            {cancelledOrRejectedCount} cancelled / returned
+            {report.deliveredOrdersCount} delivered · {report.cancelledOrReturnedCount} cancelled/returned ·{" "}
+            {report.activeProductsCount} active SKUs
           </p>
-        </div>
-
-        <div className="rounded-2xl border border-[#E4E4E7] bg-white p-5">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[#71717A]">
-            Active Catalog Items
-          </p>
-          <p className="mt-2 text-3xl font-bold text-[#18181B]">
-            {activeProductsCount}
-          </p>
-          <p className="mt-2 text-xs text-[#71717A]">Published products</p>
         </div>
       </section>
 
@@ -141,14 +146,14 @@ export default async function AdminReportsPage() {
       <div className="grid gap-6 lg:grid-cols-2">
         <section className="rounded-2xl border border-[#E4E4E7] bg-white p-6">
           <h2 className="text-lg font-bold text-[#18181B]">
-            Orders by Status
+            Orders by Status ({RANGE_OPTIONS.find((r) => r.value === report.range)?.label})
           </h2>
           <div className="mt-5 space-y-3">
             {ORDER_STATUSES.map((status) => {
-              const count = statusCounts[status] ?? 0;
+              const count = report.statusCounts[status] ?? 0;
               const percentage =
-                allOrders.length > 0
-                  ? Math.round((count / allOrders.length) * 100)
+                report.totalOrders > 0
+                  ? Math.round((count / report.totalOrders) * 100)
                   : 0;
 
               return (
@@ -178,23 +183,23 @@ export default async function AdminReportsPage() {
         <section className="rounded-2xl border border-[#E4E4E7] bg-white p-6">
           <div className="flex items-center justify-between">
             <h2 className="text-lg font-bold text-[#18181B]">
-              Recent Revenue Ledger
+              Revenue Ledger ({RANGE_OPTIONS.find((r) => r.value === report.range)?.label})
             </h2>
             <span className="text-xs font-semibold text-[#71717A]">
-              Net shown: ₹{netLedgerAmount.toLocaleString("en-IN")}
+              Full range net: ₹{report.netRevenue.toLocaleString("en-IN")}
             </span>
           </div>
 
-          {revenueEntries.length === 0 ? (
+          {report.recentLedgerEntries.length === 0 ? (
             <div className="mt-6 rounded-xl border border-[#E4E4E7] bg-[#F8F8F8] p-6 text-center text-sm text-[#71717A]">
-              No revenue ledger entries recorded yet. Entries are created
-              automatically when COD orders are marked DELIVERED or RETURNED.
+              No revenue ledger entries recorded in this date range. Entries are
+              created automatically when COD orders are marked DELIVERED or RETURNED.
             </div>
           ) : (
             <div className="mt-5 divide-y divide-[#E4E4E7]">
-              {revenueEntries.map((entry) => (
+              {report.recentLedgerEntries.map((entry) => (
                 <div
-                  key={entry._id.toString()}
+                  key={entry.id}
                   className="flex items-center justify-between gap-4 py-3 text-sm"
                 >
                   <div>
@@ -225,5 +230,21 @@ export default async function AdminReportsPage() {
         </section>
       </div>
     </div>
+  );
+}
+
+export default function AdminReportsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ range?: string }>;
+}) {
+  return (
+    <Suspense
+      fallback={
+        <div className="h-64 animate-pulse rounded-2xl border border-[#E4E4E7] bg-[#F8F8F8]" />
+      }
+    >
+      <ReportsContent searchParams={searchParams} />
+    </Suspense>
   );
 }

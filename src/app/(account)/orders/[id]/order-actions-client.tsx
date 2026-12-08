@@ -5,17 +5,22 @@ import { useRouter } from "next/navigation";
 import {
   canUserCancelOrder,
   canUserRequestReturn,
+  getReturnWindowRemainingDays,
+  RETURN_WINDOW_DAYS,
+  USER_RETURNABLE_STATUSES,
   type OrderStatus,
 } from "@/lib/order-status";
 
 type OrderActionsClientProps = {
   orderId: string;
   orderStatus: OrderStatus;
+  deliveredAt?: string | null;
 };
 
 export default function OrderActionsClient({
   orderId,
   orderStatus,
+  deliveredAt,
 }: OrderActionsClientProps) {
   const router = useRouter();
   const [reason, setReason] = useState("");
@@ -27,9 +32,13 @@ export default function OrderActionsClient({
   const [successMessage, setSuccessMessage] = useState("");
 
   const allowCancel = canUserCancelOrder(orderStatus);
-  const allowReturn = canUserRequestReturn(orderStatus);
+  const isDelivered = USER_RETURNABLE_STATUSES.includes(orderStatus);
+  const allowReturn = canUserRequestReturn(orderStatus, deliveredAt);
+  const remainingReturnDays = isDelivered
+    ? getReturnWindowRemainingDays(deliveredAt)
+    : null;
 
-  if (!allowCancel && !allowReturn && !successMessage) {
+  if (!allowCancel && !isDelivered && !successMessage) {
     return null;
   }
 
@@ -82,7 +91,13 @@ export default function OrderActionsClient({
       <p className="mt-1.5 text-xs leading-5 text-[#71717A]">
         {allowCancel
           ? "You may cancel this order before it is shipped."
-          : "Need to send items back? Request a return on delivered orders."}
+          : allowReturn
+            ? `Returns accepted within ${RETURN_WINDOW_DAYS} days of delivery${
+                remainingReturnDays !== null
+                  ? ` (${remainingReturnDays} day${remainingReturnDays === 1 ? "" : "s"} remaining).`
+                  : "."
+              }`
+            : `The ${RETURN_WINDOW_DAYS}-day return window for this order has expired.`}
       </p>
 
       {errorMessage && (

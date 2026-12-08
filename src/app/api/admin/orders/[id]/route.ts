@@ -33,7 +33,8 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     const result = await updateOrderStatusByAdmin(
       id,
       body.orderStatus,
-      reason
+      reason,
+      authResult.user.id
     );
 
     return NextResponse.json(result, { status: 200 });

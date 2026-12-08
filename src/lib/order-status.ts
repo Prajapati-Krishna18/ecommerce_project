@@ -23,6 +23,8 @@ export const PAYMENT_STATUSES = [
 ] as const;
 export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 
+export const RETURN_WINDOW_DAYS = 7;
+
 export const USER_CANCELLABLE_STATUSES: readonly OrderStatus[] = [
   "PENDING",
   "CONFIRMED",
@@ -30,12 +32,72 @@ export const USER_CANCELLABLE_STATUSES: readonly OrderStatus[] = [
 
 export const USER_RETURNABLE_STATUSES: readonly OrderStatus[] = ["DELIVERED"];
 
+export const ALLOWED_ADMIN_ORDER_TRANSITIONS: Record<
+  OrderStatus,
+  readonly OrderStatus[]
+> = {
+  PENDING: ["CONFIRMED", "CANCELLED", "REJECTED"],
+  CONFIRMED: ["SHIPPED", "CANCELLED", "REJECTED"],
+  SHIPPED: ["DELIVERED"],
+  DELIVERED: ["RETURN_REQUESTED", "RETURNED"],
+  CANCELLED: [],
+  REJECTED: [],
+  RETURN_REQUESTED: ["RETURNED", "RETURN_REJECTED"],
+  RETURNED: [],
+  RETURN_REJECTED: [],
+};
+
 export function canUserCancelOrder(status: OrderStatus): boolean {
   return USER_CANCELLABLE_STATUSES.includes(status);
 }
 
-export function canUserRequestReturn(status: OrderStatus): boolean {
-  return USER_RETURNABLE_STATUSES.includes(status);
+export function isWithinReturnWindow(
+  deliveredAt?: Date | string | null,
+  now: Date = new Date()
+): boolean {
+  if (!deliveredAt) return true;
+  const deliveredMs = new Date(deliveredAt).getTime();
+  if (Number.isNaN(deliveredMs)) return false;
+  const windowMs = RETURN_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+  return now.getTime() - deliveredMs <= windowMs;
+}
+
+export function getReturnWindowRemainingDays(
+  deliveredAt?: Date | string | null,
+  now: Date = new Date()
+): number | null {
+  if (!deliveredAt) return RETURN_WINDOW_DAYS;
+  const deliveredMs = new Date(deliveredAt).getTime();
+  if (Number.isNaN(deliveredMs)) return null;
+  const remainingMs =
+    deliveredMs + RETURN_WINDOW_DAYS * 24 * 60 * 60 * 1000 - now.getTime();
+  if (remainingMs <= 0) return 0;
+  return Math.ceil(remainingMs / (24 * 60 * 60 * 1000));
+}
+
+export function canUserRequestReturn(
+  status: OrderStatus,
+  deliveredAt?: Date | string | null,
+  now: Date = new Date()
+): boolean {
+  if (!USER_RETURNABLE_STATUSES.includes(status)) {
+    return false;
+  }
+  return isWithinReturnWindow(deliveredAt, now);
+}
+
+export function getAllowedAdminNextStatuses(
+  status: OrderStatus
+): readonly OrderStatus[] {
+  return ALLOWED_ADMIN_ORDER_TRANSITIONS[status] ?? [];
+}
+
+export function canAdminTransitionOrder(
+  fromStatus: OrderStatus,
+  toStatus: OrderStatus
+): boolean {
+  if (fromStatus === toStatus) return true;
+  return getAllowedAdminNextStatuses(fromStatus).includes(toStatus);
 }
 
 export const ORDER_STATUS_BADGE_STYLES: Record<OrderStatus, string> = {

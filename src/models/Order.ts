@@ -32,6 +32,16 @@ export interface IShippingAddress {
   country: string;
 }
 
+export type OrderStatusActor = "CUSTOMER" | "ADMIN" | "SYSTEM";
+
+export interface IOrderStatusHistoryEntry {
+  status: OrderStatus;
+  note?: string;
+  actor: OrderStatusActor;
+  updatedBy?: Types.ObjectId;
+  changedAt: Date;
+}
+
 export interface IOrder {
   user: Types.ObjectId;
   orderNumber?: string;
@@ -47,6 +57,8 @@ export interface IOrder {
   orderStatus: OrderStatus;
   idempotencyKey?: string;
   statusReason?: string;
+  deliveredAt?: Date;
+  statusHistory?: IOrderStatusHistoryEntry[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -99,6 +111,38 @@ const ShippingAddressSchema = new Schema<IShippingAddress>(
     state: { type: String, required: true, trim: true },
     postalCode: { type: String, required: true, trim: true },
     country: { type: String, required: true, trim: true, default: "India" },
+  },
+  { _id: false }
+);
+
+const OrderStatusHistorySchema = new Schema<IOrderStatusHistoryEntry>(
+  {
+    status: {
+      type: String,
+      enum: ORDER_STATUSES,
+      required: true,
+    },
+    note: {
+      type: String,
+      trim: true,
+      maxlength: 300,
+    },
+    actor: {
+      type: String,
+      enum: ["CUSTOMER", "ADMIN", "SYSTEM"],
+      default: "SYSTEM",
+      required: true,
+    },
+    updatedBy: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
+      required: false,
+    },
+    changedAt: {
+      type: Date,
+      required: true,
+      default: Date.now,
+    },
   },
   { _id: false }
 );
@@ -179,6 +223,14 @@ const OrderSchema = new Schema<IOrder>(
       type: String,
       trim: true,
       maxlength: [300, "Reason cannot exceed 300 characters"],
+    },
+    deliveredAt: {
+      type: Date,
+      required: false,
+    },
+    statusHistory: {
+      type: [OrderStatusHistorySchema],
+      default: [],
     },
   },
   {

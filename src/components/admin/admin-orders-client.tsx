@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import SafeProductImage from "@/components/store/safe-product-image";
 import {
   formatOrderStatusLabel,
+  getAllowedAdminNextStatuses,
   ORDER_STATUS_BADGE_STYLES,
   ORDER_STATUSES,
   type OrderStatus,
@@ -470,14 +471,30 @@ export default function AdminOrdersClient({
                     onChange={(e) =>
                       setNextStatus(e.target.value as OrderStatus)
                     }
-                    className="mt-1.5 w-full rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
+                    disabled={
+                      getAllowedAdminNextStatuses(selectedOrder.orderStatus)
+                        .length === 0
+                    }
+                    className="mt-1.5 w-full rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24] disabled:bg-[#F8F8F8]"
                   >
-                    {ORDER_STATUSES.map((statusOption) => (
+                    {[
+                      selectedOrder.orderStatus,
+                      ...getAllowedAdminNextStatuses(selectedOrder.orderStatus),
+                    ].map((statusOption) => (
                       <option key={statusOption} value={statusOption}>
                         {formatOrderStatusLabel(statusOption)}
+                        {statusOption === selectedOrder.orderStatus
+                          ? " (Current)"
+                          : ""}
                       </option>
                     ))}
                   </select>
+                  {getAllowedAdminNextStatuses(selectedOrder.orderStatus)
+                    .length === 0 && (
+                    <p className="mt-1.5 text-[11px] text-[#71717A]">
+                      Order is in a final state; no further transitions allowed.
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -500,13 +517,48 @@ export default function AdminOrdersClient({
 
                 <button
                   type="button"
-                  disabled={isUpdating}
+                  disabled={
+                    isUpdating ||
+                    getAllowedAdminNextStatuses(selectedOrder.orderStatus)
+                      .length === 0
+                  }
                   onClick={handleUpdateOrderStatus}
                   className="w-full rounded-lg bg-[#FBBF24] px-5 py-2.5 text-sm font-bold text-black transition hover:bg-amber-300 disabled:opacity-50"
                 >
                   {isUpdating ? "Updating Order..." : "Save Order Status"}
                 </button>
               </div>
+
+              {selectedOrder.statusHistory.length > 0 && (
+                <div className="border-t border-[#E4E4E7] pt-4">
+                  <p className="text-xs font-bold uppercase tracking-wider text-[#71717A]">
+                    Status Timeline
+                  </p>
+                  <ul className="mt-2 space-y-1.5 text-xs">
+                    {selectedOrder.statusHistory.map((entry, idx) => (
+                      <li
+                        key={`${entry.status}-${entry.changedAt}-${idx}`}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E4E4E7] bg-white px-3 py-1.5"
+                      >
+                        <span>
+                          <strong className="text-[#18181B]">
+                            {formatOrderStatusLabel(entry.status)}
+                          </strong>
+                          {entry.note ? (
+                            <span className="text-[#71717A]"> · {entry.note}</span>
+                          ) : null}
+                        </span>
+                        <span className="text-[#71717A]">
+                          {new Date(entry.changedAt).toLocaleDateString("en-IN", {
+                            day: "2-digit",
+                            month: "short",
+                          })}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           ) : (
             <div className="py-10 text-center text-sm text-[#71717A]">

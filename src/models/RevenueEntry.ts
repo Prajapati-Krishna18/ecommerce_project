@@ -45,6 +45,13 @@ const RevenueEntrySchema = new Schema<IRevenueEntry>(
 
 RevenueEntrySchema.index({ order: 1 });
 RevenueEntrySchema.index({ type: 1, createdAt: -1 });
+RevenueEntrySchema.index(
+  { order: 1, type: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { type: { $in: ["SALE", "REFUND"] } },
+  }
+);
 
 const RevenueEntry: Model<IRevenueEntry> =
   (models.RevenueEntry as Model<IRevenueEntry>) ||

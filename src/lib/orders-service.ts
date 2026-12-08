@@ -3,9 +3,13 @@ import mongoose from "mongoose";
 import { connectDB } from "@/lib/mongodb";
 import { notifyOrderEvent } from "@/lib/notifications-service";
 import {
+  canAdminTransitionOrder,
   canUserCancelOrder,
   canUserRequestReturn,
+  isWithinReturnWindow,
   ORDER_STATUSES,
+  RETURN_WINDOW_DAYS,
+  USER_RETURNABLE_STATUSES,
   type OrderStatus,
   type PaymentMethod,
   type PaymentStatus,
@@ -16,6 +20,7 @@ import Order, {
   type IOrder,
   type IOrderItem,
   type IShippingAddress,
+  type OrderStatusActor,
 } from "@/models/Order";
 import Product from "@/models/Product";
 import RevenueEntry from "@/models/RevenueEntry";
@@ -48,6 +53,13 @@ export type OrderItemDTO = {
   variant: string;
 };
 
+export type OrderStatusHistoryDTO = {
+  status: OrderStatus;
+  note: string;
+  actor: OrderStatusActor;
+  changedAt: string;
+};
+
 export type OrderDTO = {
   id: string;
   orderNumber: string;
@@ -63,6 +75,8 @@ export type OrderDTO = {
   paymentStatus: PaymentStatus;
   orderStatus: OrderStatus;
   statusReason: string;
+  deliveredAt: string | null;
+  statusHistory: OrderStatusHistoryDTO[];
   createdAt: string;
   updatedAt: string;
 };
@@ -224,6 +238,30 @@ export function serializeOrder(
 
   const totalQuantity = items.reduce((sum, item) => sum + item.quantity, 0);
   const id = doc._id.toString();
+  const createdIso = new Date(doc.createdAt).toISOString();
+  const updatedIso = new Date(doc.updatedAt).toISOString();
+  const rawHistory = Array.isArray(doc.statusHistory) ? doc.statusHistory : [];
+  const statusHistory: OrderStatusHistoryDTO[] =
+    rawHistory.length > 0
+      ? [...rawHistory]
+          .sort(
+            (a, b) =>
+              new Date(a.changedAt).getTime() - new Date(b.changedAt).getTime()
+          )
+          .map((entry) => ({
+            status: entry.status,
+            note: entry.note ?? "",
+            actor: entry.actor ?? "SYSTEM",
+            changedAt: new Date(entry.changedAt).toISOString(),
+          }))
+      : [
+          {
+            status: doc.orderStatus,
+            note: doc.statusReason ?? "",
+            actor: "SYSTEM",
+            changedAt: updatedIso,
+          },
+        ];
 
   return {
     id,
@@ -249,8 +287,10 @@ export function serializeOrder(
     paymentStatus: doc.paymentStatus,
     orderStatus: doc.orderStatus,
     statusReason: doc.statusReason ?? "",
-    createdAt: new Date(doc.createdAt).toISOString(),
-    updatedAt: new Date(doc.updatedAt).toISOString(),
+    deliveredAt: doc.deliveredAt ? new Date(doc.deliveredAt).toISOString() : null,
+    statusHistory,
+    createdAt: createdIso,
+    updatedAt: updatedIso,
   };
 }
 
@@ -415,8 +455,10 @@ export async function createCodOrderForUser(
   );
 
   const sanitized = addressCheck.sanitized;
+  const userObjectId = new mongoose.Types.ObjectId(userId);
+  const now = new Date();
   const orderPayload = {
-    user: new mongoose.Types.ObjectId(userId),
+    user: userObjectId,
     orderNumber: generateOrderNumber(),
     customerEmail: sanitized.customerEmail,
     items: orderItems,
@@ -437,6 +479,15 @@ export async function createCodOrderForUser(
     paymentStatus: "PENDING" as const,
     orderStatus: "PENDING" as const,
     idempotencyKey,
+    statusHistory: [
+      {
+        status: "PENDING" as const,
+        note: "COD order placed by customer",
+        actor: "CUSTOMER" as const,
+        updatedBy: userObjectId,
+        changedAt: now,
+      },
+    ],
   };
 
   let createdDoc: (IOrder & { _id: mongoose.Types.ObjectId }) | null = null;
@@ -542,11 +593,6 @@ export async function createCodOrderForUser(
       createdDoc = orderDoc.toObject() as IOrder & {
         _id: mongoose.Types.ObjectId;
       };
-
-      await Cart.findOneAndUpdate(
-        { user: userId },
-        { $set: { products: [] } }
-      );
     } catch (fallbackError) {
       for (const entry of decremented) {
         await Product.findByIdAndUpdate(entry.productId, {
@@ -570,6 +616,15 @@ export async function createCodOrderForUser(
 
       throw fallbackError;
     }
+
+    // Clear DB cart outside the stock-compensation try/catch so a transient cart clear error
+    // never rolls back stock after the Order has already been persisted.
+    await Cart.findOneAndUpdate(
+      { user: userId },
+      { $set: { products: [] } }
+    ).catch((cartErr) => {
+      console.error("Failed to clear cart after fallback COD order:", cartErr);
+    });
   } finally {
     await session.endSession();
   }
@@ -772,6 +827,16 @@ export async function transitionUserOrderStatus(
     if (cleanReason) {
       orderDoc.statusReason = cleanReason;
     }
+    orderDoc.statusHistory = [
+      ...(orderDoc.statusHistory ?? []),
+      {
+        status: "CANCELLED",
+        note: cleanReason || "Cancelled by customer",
+        actor: "CUSTOMER",
+        updatedBy: userObjectId,
+        changedAt: new Date(),
+      },
+    ];
     await orderDoc.save();
 
     // Restore stock for cancelled pre-shipped items
@@ -783,7 +848,12 @@ export async function transitionUserOrderStatus(
     await Promise.all(
       Array.from(restoreCounts.entries()).map(([productId, qty]) =>
         Product.findByIdAndUpdate(productId, { $inc: { stock: qty } }).catch(
-          () => undefined
+          (err) => {
+            console.error(
+              `Failed to restore stock for product ${productId}:`,
+              err
+            );
+          }
         )
       )
     );
@@ -804,9 +874,19 @@ export async function transitionUserOrderStatus(
   }
 
   if (action === "REQUEST_RETURN") {
-    if (!canUserRequestReturn(orderDoc.orderStatus)) {
+    if (!USER_RETURNABLE_STATUSES.includes(orderDoc.orderStatus)) {
       throw new OrderServiceError(
         "Return can only be requested for delivered orders.",
+        400
+      );
+    }
+
+    if (
+      !canUserRequestReturn(orderDoc.orderStatus, orderDoc.deliveredAt) ||
+      !isWithinReturnWindow(orderDoc.deliveredAt)
+    ) {
+      throw new OrderServiceError(
+        `Return window (${RETURN_WINDOW_DAYS} days from delivery) has expired for this order.`,
         400
       );
     }
@@ -816,6 +896,16 @@ export async function transitionUserOrderStatus(
     if (cleanReason) {
       orderDoc.statusReason = cleanReason;
     }
+    orderDoc.statusHistory = [
+      ...(orderDoc.statusHistory ?? []),
+      {
+        status: "RETURN_REQUESTED",
+        note: cleanReason || "Return requested by customer",
+        actor: "CUSTOMER",
+        updatedBy: userObjectId,
+        changedAt: new Date(),
+      },
+    ];
     await orderDoc.save();
 
     const serialized = serializeOrder(
@@ -839,7 +929,8 @@ export async function transitionUserOrderStatus(
 export async function updateOrderStatusByAdmin(
   idOrNumber: string,
   nextStatusRaw: string,
-  reason?: string
+  reason?: string,
+  adminUserId?: string
 ): Promise<{
   order: OrderDTO;
   statusChanged: boolean;
@@ -876,20 +967,58 @@ export async function updateOrderStatusByAdmin(
     };
   }
 
+  if (!canAdminTransitionOrder(previousStatus, nextStatus)) {
+    throw new OrderServiceError(
+      `Cannot transition order from ${previousStatus} to ${nextStatus}.`,
+      400
+    );
+  }
+
+  const cleanReason =
+    typeof reason === "string" && reason.trim()
+      ? reason.trim().slice(0, 300)
+      : "";
+
   orderDoc.orderStatus = nextStatus;
-  if (nextStatus === "DELIVERED" && orderDoc.paymentMethod === "COD") {
-    orderDoc.paymentStatus = "PAID";
+  if (nextStatus === "DELIVERED") {
+    if (!orderDoc.deliveredAt) {
+      orderDoc.deliveredAt = new Date();
+    }
+    if (orderDoc.paymentMethod === "COD") {
+      orderDoc.paymentStatus = "PAID";
+    }
+  } else if (nextStatus === "RETURNED") {
+    orderDoc.paymentStatus = "REFUNDED";
   }
-  if (typeof reason === "string" && reason.trim()) {
-    orderDoc.statusReason = reason.trim().slice(0, 300);
+
+  if (cleanReason) {
+    orderDoc.statusReason = cleanReason;
   }
+
+  const adminObjectId =
+    adminUserId && mongoose.isValidObjectId(adminUserId)
+      ? new mongoose.Types.ObjectId(adminUserId)
+      : undefined;
+
+  orderDoc.statusHistory = [
+    ...(orderDoc.statusHistory ?? []),
+    {
+      status: nextStatus,
+      note: cleanReason || `Status updated from ${previousStatus} to ${nextStatus}`,
+      actor: "ADMIN",
+      updatedBy: adminObjectId,
+      changedAt: new Date(),
+    },
+  ];
+
   await orderDoc.save();
 
-  // Restore inventory cleanly if admin cancels/rejects pre-shipment or approves return
+  // Restore inventory strictly once per lifecycle on pre-ship cancel/reject or return completion
   const shouldRestoreStock =
     ((nextStatus === "CANCELLED" || nextStatus === "REJECTED") &&
       (previousStatus === "PENDING" || previousStatus === "CONFIRMED")) ||
-    (nextStatus === "RETURNED" && previousStatus !== "RETURNED");
+    (nextStatus === "RETURNED" &&
+      (previousStatus === "DELIVERED" || previousStatus === "RETURN_REQUESTED"));
 
   if (shouldRestoreStock) {
     const restoreCounts = new Map<string, number>();
@@ -900,7 +1029,12 @@ export async function updateOrderStatusByAdmin(
     await Promise.all(
       Array.from(restoreCounts.entries()).map(([productId, qty]) =>
         Product.findByIdAndUpdate(productId, { $inc: { stock: qty } }).catch(
-          () => undefined
+          (err) => {
+            console.error(
+              `Failed to restore stock for product ${productId}:`,
+              err
+            );
+          }
         )
       )
     );
@@ -910,7 +1044,7 @@ export async function updateOrderStatusByAdmin(
     orderDoc.toObject() as IOrder & { _id: mongoose.Types.ObjectId }
   );
 
-  // Record RevenueEntry ledger entries idempotently on delivery / approved return
+  // Record RevenueEntry ledger entries idempotently on delivery / approved return (unique index prevents duplicates)
   if (nextStatus === "DELIVERED") {
     const existingSale = await RevenueEntry.findOne({
       order: orderDoc._id,
@@ -924,7 +1058,11 @@ export async function updateOrderStatusByAdmin(
         amount: orderDoc.total,
         type: "SALE",
         description: `COD order ${serialized.orderNumber} delivered`,
-      }).catch(() => undefined);
+      }).catch((err) => {
+        if (!isDuplicateKeyError(err)) {
+          console.error("Failed to create SALE revenue entry:", err);
+        }
+      });
     }
   } else if (nextStatus === "RETURNED") {
     const existingRefund = await RevenueEntry.findOne({
@@ -939,7 +1077,11 @@ export async function updateOrderStatusByAdmin(
         amount: -orderDoc.total,
         type: "REFUND",
         description: `COD order ${serialized.orderNumber} returned`,
-      }).catch(() => undefined);
+      }).catch((err) => {
+        if (!isDuplicateKeyError(err)) {
+          console.error("Failed to create REFUND revenue entry:", err);
+        }
+      });
     }
   }
 
@@ -1132,5 +1274,147 @@ export async function getUserAccountDashboardData(userId: string) {
     recentOrders: ordersSummary.orders,
     phone: userDoc?.phone ?? "",
     addresses: serializeUserAddresses(userDoc?.addresses ?? []),
+  };
+}
+
+export type ReportDateRange = "7d" | "30d" | "90d" | "all";
+
+export function normalizeReportRange(raw?: string | null): ReportDateRange {
+  if (raw === "7d" || raw === "30d" || raw === "90d" || raw === "all") {
+    return raw;
+  }
+  return "30d";
+}
+
+export function getRangeStartDate(range: ReportDateRange): Date | null {
+  if (range === "all") return null;
+  const days = range === "7d" ? 7 : range === "30d" ? 30 : 90;
+  return new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+}
+
+export type RevenueLedgerEntryDTO = {
+  id: string;
+  orderId: string;
+  amount: number;
+  type: "SALE" | "REFUND" | "ADJUSTMENT";
+  description: string;
+  createdAt: string;
+};
+
+export async function getAdminRevenueReport(rangeInput?: string | null): Promise<{
+  range: ReportDateRange;
+  grossSales: number;
+  saleCount: number;
+  totalRefunds: number;
+  refundCount: number;
+  totalAdjustments: number;
+  netRevenue: number;
+  pendingCodPipeline: number;
+  totalOrders: number;
+  deliveredOrdersCount: number;
+  cancelledOrReturnedCount: number;
+  activeProductsCount: number;
+  statusCounts: Record<string, number>;
+  recentLedgerEntries: RevenueLedgerEntryDTO[];
+}> {
+  await connectDB();
+
+  const range = normalizeReportRange(rangeInput);
+  const startDate = getRangeStartDate(range);
+  const dateFilter = startDate ? { createdAt: { $gte: startDate } } : {};
+
+  const [ordersInRange, ledgerBreakdown, recentEntries, activeProductsCount] =
+    await Promise.all([
+      Order.find(dateFilter)
+        .select("orderStatus total createdAt")
+        .lean(),
+      RevenueEntry.aggregate<{
+        _id: "SALE" | "REFUND" | "ADJUSTMENT";
+        totalAmount: number;
+        count: number;
+      }>([
+        ...(startDate ? [{ $match: { createdAt: { $gte: startDate } } }] : []),
+        {
+          $group: {
+            _id: "$type",
+            totalAmount: { $sum: "$amount" },
+            count: { $sum: 1 },
+          },
+        },
+      ]),
+      RevenueEntry.find(dateFilter).sort({ createdAt: -1 }).limit(25).lean(),
+      Product.countDocuments({ isActive: true }),
+    ]);
+
+  let grossSales = 0;
+  let saleCount = 0;
+  let totalRefunds = 0;
+  let refundCount = 0;
+  let totalAdjustments = 0;
+
+  for (const bucket of ledgerBreakdown) {
+    if (bucket._id === "SALE") {
+      grossSales = bucket.totalAmount;
+      saleCount = bucket.count;
+    } else if (bucket._id === "REFUND") {
+      totalRefunds = Math.abs(bucket.totalAmount);
+      refundCount = bucket.count;
+    } else if (bucket._id === "ADJUSTMENT") {
+      totalAdjustments = bucket.totalAmount;
+    }
+  }
+
+  const netRevenue = grossSales - totalRefunds + totalAdjustments;
+
+  const statusCounts: Record<string, number> = {};
+  for (const status of ORDER_STATUSES) {
+    statusCounts[status] = 0;
+  }
+
+  let pendingCodPipeline = 0;
+  let deliveredOrdersCount = 0;
+  let cancelledOrReturnedCount = 0;
+
+  for (const order of ordersInRange) {
+    statusCounts[order.orderStatus] = (statusCounts[order.orderStatus] ?? 0) + 1;
+    if (order.orderStatus === "DELIVERED") {
+      deliveredOrdersCount += 1;
+    } else if (
+      order.orderStatus === "PENDING" ||
+      order.orderStatus === "CONFIRMED" ||
+      order.orderStatus === "SHIPPED"
+    ) {
+      pendingCodPipeline += order.total;
+    } else if (
+      order.orderStatus === "CANCELLED" ||
+      order.orderStatus === "REJECTED" ||
+      order.orderStatus === "RETURNED"
+    ) {
+      cancelledOrReturnedCount += 1;
+    }
+  }
+
+  return {
+    range,
+    grossSales,
+    saleCount,
+    totalRefunds,
+    refundCount,
+    totalAdjustments,
+    netRevenue,
+    pendingCodPipeline,
+    totalOrders: ordersInRange.length,
+    deliveredOrdersCount,
+    cancelledOrReturnedCount,
+    activeProductsCount,
+    statusCounts,
+    recentLedgerEntries: recentEntries.map((entry) => ({
+      id: entry._id.toString(),
+      orderId: entry.order.toString(),
+      amount: entry.amount,
+      type: entry.type,
+      description: entry.description,
+      createdAt: new Date(entry.createdAt).toISOString(),
+    })),
   };
 }
