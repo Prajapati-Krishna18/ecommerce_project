@@ -93,6 +93,17 @@ export default function AdminProductsClient({
     return () => controller.abort();
   }, [search, category, availability, sort, page, refreshTick]);
 
+  useEffect(() => {
+    if (!deleteTarget) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !isDeleting) {
+        setDeleteTarget(null);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [deleteTarget, isDeleting]);
+
   const handleConfirmDelete = async () => {
     if (!deleteTarget || isDeleting) return;
     setIsDeleting(true);
@@ -525,6 +536,7 @@ export default function AdminProductsClient({
             <div className="mt-6 flex flex-wrap justify-end gap-3">
               <button
                 type="button"
+                autoFocus
                 disabled={isDeleting}
                 onClick={() => setDeleteTarget(null)}
                 className="rounded-lg border border-[#E4E4E7] bg-white px-4 py-2.5 text-sm font-semibold text-[#18181B] transition hover:border-[#FBBF24]"

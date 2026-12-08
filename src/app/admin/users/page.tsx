@@ -1,18 +1,25 @@
+import { Suspense } from "react";
+import { connection } from "next/server";
+import { queryAdminUsers } from "@/app/api/admin/users/route";
+import AdminUsersClient from "@/components/admin/admin-users-client";
 import { requireAdmin } from "@/lib/auth-helpers";
 
-export default async function AdminUsersPage() {
-  await requireAdmin("/admin/users");
+async function AdminUsersLoader() {
+  await connection();
+  const admin = await requireAdmin("/admin/users");
+  const initialData = await queryAdminUsers({ page: 1, limit: 15 });
 
+  return <AdminUsersClient initialData={initialData} currentAdminId={admin.id} />;
+}
+
+export default function AdminUsersPage() {
   return (
-    <section className="rounded-2xl border border-[#E4E4E7] bg-white p-6 sm:p-8">
-      <p className="text-xs font-semibold uppercase tracking-[0.25em] text-amber-600">
-        Admin Management
-      </p>
-      <h1 className="mt-2 text-2xl font-bold text-[#18181B]">Users</h1>
-      <p className="mt-2 text-sm text-[#71717A]">
-        This route is restricted to administrators. User role and status
-        administration will connect here next.
-      </p>
-    </section>
+    <Suspense
+      fallback={
+        <div className="h-72 animate-pulse rounded-2xl border border-[#E4E4E7] bg-[#F8F8F8]" />
+      }
+    >
+      <AdminUsersLoader />
+    </Suspense>
   );
 }

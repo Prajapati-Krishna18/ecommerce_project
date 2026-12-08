@@ -1,8 +1,10 @@
 import Link from "next/link";
+import { connection } from "next/server";
 import { requireAdmin } from "@/lib/auth-helpers";
 import ProductForm from "@/components/admin/product-form";
 
 export default async function AdminNewProductPage() {
+  await connection();
   await requireAdmin("/admin/products/new");
 
   return (
