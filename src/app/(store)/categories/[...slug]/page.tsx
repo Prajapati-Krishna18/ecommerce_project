@@ -4,7 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
-import { getCategoryBySlug } from "@/lib/data/categories";
+import { categoriesData, getCategoryBySlug } from "@/lib/data/categories";
 import { queryProductsFromDB } from "@/lib/products-service";
 import EmptyState from "@/components/store/empty-state";
 import SafeProductImage from "@/components/store/safe-product-image";
@@ -14,6 +14,15 @@ import WishlistToggleButton from "@/components/store/wishlist-toggle-button";
 type CategoryPageProps = {
   params: Promise<{ slug: string[] }>;
 };
+
+export function generateStaticParams() {
+  return categoriesData.flatMap((category) => [
+    { slug: [category.slug] },
+    ...category.subCategories.map((sub) => ({
+      slug: [category.slug, sub.slug],
+    })),
+  ]);
+}
 
 export async function generateMetadata({
   params,

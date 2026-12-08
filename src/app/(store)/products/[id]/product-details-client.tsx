@@ -411,7 +411,7 @@ export default function ProductDetailsClient({
             <div className="mt-8 grid grid-cols-1 gap-3 border-t border-[#E4E4E7] pt-6 text-sm text-[#71717A] sm:grid-cols-3">
               <div className="rounded-lg border border-[#E4E4E7] bg-[#F8F8F8] px-4 py-3">
                 <p className="font-semibold text-[#18181B]">Free Delivery</p>
-                <p className="mt-0.5 text-xs">On orders over ₹999</p>
+                <p className="mt-0.5 text-xs">On orders over ₹2,000</p>
               </div>
               <div className="rounded-lg border border-[#E4E4E7] bg-[#F8F8F8] px-4 py-3">
                 <p className="font-semibold text-[#18181B]">Easy Returns</p>

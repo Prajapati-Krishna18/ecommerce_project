@@ -69,6 +69,7 @@ export type ProductQueryFilters = {
   maxPrice?: number;
   minRating?: number;
   availability?: ProductAvailabilityFilter;
+  featuredOnly?: boolean;
   sort?: ProductSortOption;
   page?: number;
   limit?: number;
@@ -243,6 +244,7 @@ export function parseProductSearchParams(
   const rawRating =
     getParam("rating")?.trim() ?? getParam("minRating")?.trim();
   const rawAvailability = getParam("availability")?.trim().toLowerCase();
+  const rawFeatured = getParam("featured")?.trim().toLowerCase();
   const rawSort = getParam("sort")?.trim().toLowerCase();
   const rawPage = getParam("page")?.trim();
   const rawLimit = getParam("limit")?.trim();
@@ -330,6 +332,7 @@ export function parseProductSearchParams(
       maxPrice,
       minRating,
       availability,
+      featuredOnly: rawFeatured === "true",
       sort,
       page,
       limit,
@@ -348,6 +351,10 @@ export async function queryProductsFromDB(
   const query: Record<string, unknown> = {};
   if (!filters.includeInactive) {
     query.isActive = true;
+  }
+
+  if (filters.featuredOnly) {
+    query.featured = true;
   }
 
   if (filters.availability === "in_stock") {

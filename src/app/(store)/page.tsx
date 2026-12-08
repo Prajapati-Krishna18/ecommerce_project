@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
-import { connection } from "next/server";
-import { queryProductsFromDB } from "@/lib/products-service";
+import { cacheLife, cacheTag } from "next/cache";
+import { queryProductsFromDB, type ProductDTO } from "@/lib/products-service";
 import { ProductCardSkeleton } from "@/components/store/store-skeletons";
 import {
   HeroSection,
@@ -27,13 +27,26 @@ export const metadata: Metadata = {
   },
 };
 
+async function getCachedFeaturedProducts(): Promise<ProductDTO[]> {
+  "use cache";
+  cacheLife("minutes");
+  cacheTag("featured-products");
+
+  try {
+    const result = await queryProductsFromDB({
+      limit: 4,
+      sort: "featured",
+    });
+    return result.products;
+  } catch (error) {
+    console.error("Failed to load featured products:", error);
+    return [];
+  }
+}
+
 async function FeaturedProductsLoader() {
-  await connection();
-  const result = await queryProductsFromDB({
-    limit: 4,
-    sort: "featured",
-  });
-  return <FeaturedProductsGrid products={result.products} />;
+  const products = await getCachedFeaturedProducts();
+  return <FeaturedProductsGrid products={products} />;
 }
 
 export default function HomePage() {

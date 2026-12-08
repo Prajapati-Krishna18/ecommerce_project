@@ -51,6 +51,8 @@ export default function ProductsListingClient({
   const minPriceParam = searchParams.get("minPrice") ?? "";
   const maxPriceParam = searchParams.get("maxPrice") ?? "";
   const ratingParam = searchParams.get("rating") ?? "";
+  const availabilityParam = searchParams.get("availability") ?? "";
+  const featuredParam = searchParams.get("featured") === "true";
   const sort = searchParams.get("sort") ?? "featured";
 
   // Fetch live products from /api/products whenever URL query params change
@@ -182,6 +184,8 @@ export default function ProductsListingClient({
       minPriceParam ||
       maxPriceParam ||
       ratingParam ||
+      availabilityParam ||
+      featuredParam ||
       sort !== "featured"
   );
 
@@ -384,6 +388,41 @@ export default function ProductsListingClient({
                 <option value="3">3★ &amp; above</option>
                 <option value="2">2★ &amp; above</option>
               </select>
+            </div>
+
+            {/* Availability & Featured Toggles */}
+            <div className="space-y-3 border-t border-[#E4E4E7] pt-5">
+              <h3 className="text-sm font-bold text-[#18181B]">
+                Availability &amp; Highlights
+              </h3>
+
+              <label className="flex cursor-pointer items-center gap-2.5 text-sm text-[#18181B]">
+                <input
+                  type="checkbox"
+                  checked={availabilityParam === "in_stock"}
+                  onChange={(e) =>
+                    updateParams({
+                      availability: e.target.checked ? "in_stock" : null,
+                    })
+                  }
+                  className="h-4 w-4 rounded accent-[#FBBF24]"
+                />
+                In stock only
+              </label>
+
+              <label className="flex cursor-pointer items-center gap-2.5 text-sm text-[#18181B]">
+                <input
+                  type="checkbox"
+                  checked={featuredParam}
+                  onChange={(e) =>
+                    updateParams({
+                      featured: e.target.checked ? "true" : null,
+                    })
+                  }
+                  className="h-4 w-4 rounded accent-[#FBBF24]"
+                />
+                Featured only
+              </label>
             </div>
 
             <button

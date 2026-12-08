@@ -1,8 +1,8 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useCartStore } from "@/lib/stores/cart.store";
 import { useNotificationsStore } from "@/lib/stores/notifications.store";
 import { useWishlistStore } from "@/lib/stores/wishlist.store";
@@ -92,18 +92,29 @@ function MobileNav({ onNavigate }: { onNavigate: () => void }) {
 }
 
 export default function StoreHeader() {
+  const router = useRouter();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [headerSearch, setHeaderSearch] = useState("");
   const cartItems = useCartStore((state) => state.items);
+  const activeOwnerId = useCartStore((state) => state.activeOwnerId);
+  const isGuest = !activeOwnerId || activeOwnerId === "guest";
   const cartCount = cartItems.reduce((sum, item) => sum + item.quantity, 0);
   const wishlistCount = useWishlistStore((state) => state.productIds.length);
   const unreadNotifications = useNotificationsStore(
     (state) => state.unreadCount
   );
 
+  const handleHeaderSearch = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const q = headerSearch.trim();
+    setMobileMenuOpen(false);
+    router.push(q ? `/products?search=${encodeURIComponent(q)}` : "/products");
+  };
+
   return (
     <>
       <div className="border-b border-[#E4E4E7] bg-[#F8F8F8] px-4 py-2 text-center text-xs font-medium tracking-wide text-[#18181B]">
-        Free shipping on orders over ₹999
+        Free shipping on orders over ₹2,000
       </div>
 
       <header className="sticky top-0 z-50 border-b border-[#E4E4E7] bg-white/95 backdrop-blur">
@@ -133,7 +144,22 @@ export default function StoreHeader() {
             <DesktopNav />
           </Suspense>
 
-          <div className="flex items-center gap-3 sm:gap-4">
+          <div className="flex items-center gap-2 sm:gap-3">
+            <form
+              role="search"
+              onSubmit={handleHeaderSearch}
+              className="hidden items-center lg:flex"
+            >
+              <input
+                type="search"
+                value={headerSearch}
+                onChange={(e) => setHeaderSearch(e.target.value)}
+                placeholder="Search products..."
+                aria-label="Search store products"
+                className="w-44 rounded-full border border-[#E4E4E7] bg-[#F8F8F8] px-3.5 py-1.5 text-xs text-[#18181B] outline-none transition placeholder:text-[#71717A] focus:w-56 focus:border-[#FBBF24] focus:bg-white"
+              />
+            </form>
+
             <Link
               href="/notifications"
               aria-label="Notifications"
@@ -234,6 +260,15 @@ export default function StoreHeader() {
               )}
             </Link>
 
+            {isGuest && (
+              <Link
+                href="/login"
+                className="hidden rounded-full border border-[#E4E4E7] bg-white px-4 py-2 text-xs font-semibold text-[#18181B] transition hover:border-[#FBBF24] hover:bg-amber-50 sm:inline-block"
+              >
+                Sign In
+              </Link>
+            )}
+
             <Link
               href="/products"
               className="hidden rounded-full bg-[#FBBF24] px-5 py-2.5 text-sm font-semibold text-black transition hover:bg-amber-300 sm:inline-block"
@@ -276,9 +311,33 @@ export default function StoreHeader() {
 
         {/* Mobile Navigation */}
         {mobileMenuOpen && (
-          <Suspense fallback={null}>
-            <MobileNav onNavigate={() => setMobileMenuOpen(false)} />
-          </Suspense>
+          <div className="md:hidden">
+            <form
+              role="search"
+              onSubmit={handleHeaderSearch}
+              className="border-t border-[#E4E4E7] bg-[#F8F8F8] px-5 py-3"
+            >
+              <div className="flex gap-2">
+                <input
+                  type="search"
+                  value={headerSearch}
+                  onChange={(e) => setHeaderSearch(e.target.value)}
+                  placeholder="Search products..."
+                  aria-label="Search store products mobile"
+                  className="flex-1 rounded-lg border border-[#E4E4E7] bg-white px-3 py-2 text-xs text-[#18181B] outline-none focus:border-[#FBBF24]"
+                />
+                <button
+                  type="submit"
+                  className="rounded-lg bg-[#FBBF24] px-3.5 py-2 text-xs font-semibold text-black"
+                >
+                  Search
+                </button>
+              </div>
+            </form>
+            <Suspense fallback={null}>
+              <MobileNav onNavigate={() => setMobileMenuOpen(false)} />
+            </Suspense>
+          </div>
         )}
       </header>
     </>
