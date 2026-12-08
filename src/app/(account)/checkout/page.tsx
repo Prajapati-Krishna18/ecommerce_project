@@ -1,13 +1,22 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useForm } from "react-hook-form";
 import EmptyState from "@/components/store/empty-state";
 import SafeProductImage from "@/components/store/safe-product-image";
 import { CartSkeleton } from "@/components/store/store-skeletons";
 import type { OrderDTO, SavedAddressDTO } from "@/lib/orders-service";
 import { calculateCartTotals } from "@/lib/pricing";
 import { useCartStore, type CartItem } from "@/lib/stores/cart.store";
+import {
+  addressSchema,
+  checkoutSchema,
+  type AddressFormInput,
+  type CheckoutFormInput,
+} from "@/lib/validation";
 
 type ServerCartValidation = {
   items: CartItem[];
@@ -29,8 +38,6 @@ type AccountAddressesResponse = {
   addresses?: SavedAddressDTO[];
 };
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
 function createIdempotencyKey(): string {
   if (
     typeof crypto !== "undefined" &&
@@ -42,6 +49,7 @@ function createIdempotencyKey(): string {
 }
 
 export default function CheckoutPage() {
+  const router = useRouter();
   const items = useCartStore((state) => state.items);
   const hasHydrated = useCartStore((state) => state.hasHydrated);
   const setItems = useCartStore((state) => state.setItems);
@@ -51,28 +59,6 @@ export default function CheckoutPage() {
   const [selectedAddressId, setSelectedAddressId] = useState<string>("");
   const [showNewAddressModalForm, setShowNewAddressModalForm] = useState(false);
 
-  // Checkout customer + delivery form state
-  const [fullName, setFullName] = useState("");
-  const [customerEmail, setCustomerEmail] = useState("");
-  const [phone, setPhone] = useState("");
-  const [street, setStreet] = useState("");
-  const [city, setCity] = useState("");
-  const [stateName, setStateName] = useState("");
-  const [postalCode, setPostalCode] = useState("");
-  const [deliveryInstructions, setDeliveryInstructions] = useState("");
-  const [saveAddressToAccount, setSaveAddressToAccount] = useState(false);
-
-  // New saved address inline form state
-  const [newAddrLabel, setNewAddrLabel] = useState("Home");
-  const [newAddrFullName, setNewAddrFullName] = useState("");
-  const [newAddrPhone, setNewAddrPhone] = useState("");
-  const [newAddrStreet, setNewAddrStreet] = useState("");
-  const [newAddrCity, setNewAddrCity] = useState("");
-  const [newAddrState, setNewAddrState] = useState("");
-  const [newAddrPostalCode, setNewAddrPostalCode] = useState("");
-  const [isSavingAddress, setIsSavingAddress] = useState(false);
-
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [isValidating, setIsValidating] = useState(true);
   const [validationWarnings, setValidationWarnings] = useState<string[]>([]);
   const [validationError, setValidationError] = useState("");
@@ -83,22 +69,50 @@ export default function CheckoutPage() {
     totalQuantity: number;
   } | null>(null);
 
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [confirmedOrder, setConfirmedOrder] = useState<OrderDTO | null>(null);
+  const [idempotencyKey, setIdempotencyKey] = useState<string>("");
 
-  // One stable key per checkout attempt prevents accidental duplicate submissions
-  const idempotencyKeyRef = useRef<string>(createIdempotencyKey());
-  const isSubmittingRef = useRef(false);
+  const checkoutForm = useForm<CheckoutFormInput>({
+    resolver: zodResolver(checkoutSchema),
+    defaultValues: {
+      fullName: "",
+      customerEmail: "",
+      phone: "",
+      street: "",
+      city: "",
+      state: "",
+      postalCode: "",
+      country: "India",
+      deliveryInstructions: "",
+      saveAddress: false,
+    },
+  });
+
+  const newAddressForm = useForm<AddressFormInput>({
+    resolver: zodResolver(addressSchema),
+    defaultValues: {
+      label: "Home",
+      fullName: "",
+      phone: "",
+      street: "",
+      city: "",
+      state: "",
+      postalCode: "",
+      country: "India",
+      isDefault: false,
+    },
+  });
 
   const applySavedAddress = (addr: SavedAddressDTO) => {
     setSelectedAddressId(addr.id);
-    setFullName(addr.fullName);
-    setPhone(addr.phone);
-    setStreet(addr.street);
-    setCity(addr.city);
-    setStateName(addr.state);
-    setPostalCode(addr.postalCode);
-    setFieldErrors({});
+    checkoutForm.setValue("fullName", addr.fullName, { shouldValidate: true });
+    checkoutForm.setValue("phone", addr.phone, { shouldValidate: true });
+    checkoutForm.setValue("street", addr.street, { shouldValidate: true });
+    checkoutForm.setValue("city", addr.city, { shouldValidate: true });
+    checkoutForm.setValue("state", addr.state, { shouldValidate: true });
+    checkoutForm.setValue("postalCode", addr.postalCode, {
+      shouldValidate: true,
+    });
+    checkoutForm.setValue("country", addr.country || "India");
   };
 
   useEffect(() => {
@@ -126,21 +140,31 @@ export default function CheckoutPage() {
             setSavedAddresses(loadedAddresses);
 
             if (addrPayload.user) {
-              setCustomerEmail((prev) => prev || addrPayload.user?.email || "");
-              setFullName((prev) => prev || addrPayload.user?.name || "");
-              setPhone((prev) => prev || addrPayload.user?.phone || "");
+              if (!checkoutForm.getValues("customerEmail")) {
+                checkoutForm.setValue(
+                  "customerEmail",
+                  addrPayload.user.email || ""
+                );
+              }
+              if (!checkoutForm.getValues("fullName")) {
+                checkoutForm.setValue("fullName", addrPayload.user.name || "");
+              }
+              if (!checkoutForm.getValues("phone")) {
+                checkoutForm.setValue("phone", addrPayload.user.phone || "");
+              }
             }
 
             if (loadedAddresses.length > 0) {
               const preferred =
                 loadedAddresses.find((a) => a.isDefault) ?? loadedAddresses[0];
               setSelectedAddressId(preferred.id);
-              setFullName(preferred.fullName);
-              setPhone(preferred.phone);
-              setStreet(preferred.street);
-              setCity(preferred.city);
-              setStateName(preferred.state);
-              setPostalCode(preferred.postalCode);
+              checkoutForm.setValue("fullName", preferred.fullName);
+              checkoutForm.setValue("phone", preferred.phone);
+              checkoutForm.setValue("street", preferred.street);
+              checkoutForm.setValue("city", preferred.city);
+              checkoutForm.setValue("state", preferred.state);
+              checkoutForm.setValue("postalCode", preferred.postalCode);
+              checkoutForm.setValue("country", preferred.country || "India");
             }
           }
         }
@@ -188,9 +212,9 @@ export default function CheckoutPage() {
     return () => {
       cancelled = true;
     };
-  }, [hasHydrated, setItems]);
+  }, [hasHydrated, setItems, checkoutForm]);
 
-  if (!hasHydrated || (isValidating && !confirmedOrder && items.length > 0)) {
+  if (!hasHydrated || (isValidating && items.length > 0)) {
     return <CartSkeleton />;
   }
 
@@ -199,58 +223,22 @@ export default function CheckoutPage() {
     (item) => item.stock <= 0 || item.quantity > item.stock
   );
 
-  const validateClientForm = (): Record<string, string> => {
-    const errors: Record<string, string> = {};
-    if (!fullName.trim() || fullName.trim().length < 2) {
-      errors.fullName = "Customer full name must be at least 2 characters.";
-    }
-    if (!customerEmail.trim() || !EMAIL_PATTERN.test(customerEmail.trim())) {
-      errors.customerEmail = "Please enter a valid email address.";
-    }
-    const phoneDigits = phone.replace(/\D/g, "");
-    if (
-      !phone.trim() ||
-      !/^\+?[0-9\s\-()]{10,18}$/.test(phone.trim()) ||
-      phoneDigits.length < 10 ||
-      phoneDigits.length > 15
-    ) {
-      errors.phone = "Please enter a valid 10 to 15 digit phone number.";
-    }
-    if (!street.trim() || street.trim().length < 5) {
-      errors.street = "Please enter a complete street address (min 5 chars).";
-    }
-    if (!city.trim() || city.trim().length < 2) {
-      errors.city = "City is required.";
-    }
-    if (!stateName.trim() || stateName.trim().length < 2) {
-      errors.state = "State is required.";
-    }
-    if (!/^\d{6}$/.test(postalCode.trim())) {
-      errors.postalCode = "Please enter a valid 6-digit PIN / postal code.";
-    }
-    return errors;
-  };
-
-  const handleSaveNewAccountAddress = async (
-    e: FormEvent<HTMLFormElement>
-  ) => {
-    e.preventDefault();
+  const handleSaveNewAccountAddress = async (values: AddressFormInput) => {
     setValidationError("");
-    setIsSavingAddress(true);
 
     try {
       const res = await fetch("/api/account/addresses", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          label: newAddrLabel,
-          fullName: newAddrFullName,
-          phone: newAddrPhone,
-          street: newAddrStreet,
-          city: newAddrCity,
-          state: newAddrState,
-          postalCode: newAddrPostalCode,
-          country: "India",
+          label: values.label || "Home",
+          fullName: values.fullName.trim(),
+          phone: values.phone.trim(),
+          street: values.street.trim(),
+          city: values.city.trim(),
+          state: values.state.trim(),
+          postalCode: values.postalCode.trim(),
+          country: values.country || "India",
           isDefault: savedAddresses.length === 0,
         }),
       });
@@ -258,9 +246,20 @@ export default function CheckoutPage() {
       const payload = (await res.json().catch(() => null)) as {
         addresses?: SavedAddressDTO[];
         error?: string;
+        fieldErrors?: Partial<Record<keyof AddressFormInput, string>>;
       } | null;
 
       if (!res.ok || !payload?.addresses) {
+        if (payload?.fieldErrors) {
+          for (const [key, msg] of Object.entries(payload.fieldErrors)) {
+            if (msg) {
+              newAddressForm.setError(key as keyof AddressFormInput, {
+                type: "server",
+                message: msg,
+              });
+            }
+          }
+        }
         setValidationError(
           payload?.error ?? "Unable to save new address to your account."
         );
@@ -273,39 +272,23 @@ export default function CheckoutPage() {
         applySavedAddress(newest);
       }
       setShowNewAddressModalForm(false);
-      setNewAddrFullName("");
-      setNewAddrPhone("");
-      setNewAddrStreet("");
-      setNewAddrCity("");
-      setNewAddrState("");
-      setNewAddrPostalCode("");
+      newAddressForm.reset();
     } catch {
       setValidationError("Network error while saving your address.");
-    } finally {
-      setIsSavingAddress(false);
     }
   };
 
-  const handlePlaceOrder = async (e?: FormEvent) => {
-    if (e) e.preventDefault();
-    if (isSubmittingRef.current || items.length === 0 || hasOutOfStockItem) {
+  const handlePlaceOrder = async (values: CheckoutFormInput) => {
+    if (isSubmitting || items.length === 0 || hasOutOfStockItem) {
       return;
     }
 
-    const clientErrors = validateClientForm();
-    if (Object.keys(clientErrors).length > 0) {
-      setFieldErrors(clientErrors);
-      setValidationError(
-        Object.values(clientErrors)[0] ??
-          "Please fix the highlighted delivery details."
-      );
-      return;
+    const activeKey = idempotencyKey || createIdempotencyKey();
+    if (!idempotencyKey) {
+      setIdempotencyKey(activeKey);
     }
 
-    isSubmittingRef.current = true;
-    setIsSubmitting(true);
     setValidationError("");
-    setFieldErrors({});
 
     try {
       const res = await fetch("/api/orders", {
@@ -313,18 +296,18 @@ export default function CheckoutPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           paymentMethod: "COD",
-          idempotencyKey: idempotencyKeyRef.current,
-          saveAddress: saveAddressToAccount && !selectedAddressId,
-          deliveryInstructions: deliveryInstructions.trim(),
+          idempotencyKey: activeKey,
+          saveAddress: values.saveAddress && !selectedAddressId,
+          deliveryInstructions: values.deliveryInstructions.trim(),
           shippingAddress: {
-            fullName: fullName.trim(),
-            customerEmail: customerEmail.trim(),
-            phone: phone.trim(),
-            street: street.trim(),
-            city: city.trim(),
-            state: stateName.trim(),
-            postalCode: postalCode.trim(),
-            country: "India",
+            fullName: values.fullName.trim(),
+            customerEmail: values.customerEmail.trim(),
+            phone: values.phone.trim(),
+            street: values.street.trim(),
+            city: values.city.trim(),
+            state: values.state.trim(),
+            postalCode: values.postalCode.trim(),
+            country: values.country || "India",
           },
         }),
       });
@@ -332,163 +315,53 @@ export default function CheckoutPage() {
       const payload = (await res.json().catch(() => null)) as {
         order?: OrderDTO;
         error?: string;
-        fieldErrors?: Record<string, string>;
+        fieldErrors?: Partial<Record<keyof CheckoutFormInput, string>>;
       } | null;
 
       if (!res.ok || !payload?.order) {
         if (payload?.fieldErrors) {
-          setFieldErrors(payload.fieldErrors);
+          for (const [key, msg] of Object.entries(payload.fieldErrors)) {
+            if (msg) {
+              checkoutForm.setError(key as keyof CheckoutFormInput, {
+                type: "server",
+                message: msg,
+              });
+            }
+          }
         }
         setValidationError(
           payload?.error ?? "Unable to place your order. Please try again."
         );
-        // Generate a fresh key if the server rejected this attempt for validation/stock
-        idempotencyKeyRef.current = createIdempotencyKey();
+        setIdempotencyKey(createIdempotencyKey());
         return;
       }
 
-      setConfirmedOrder(payload.order);
       clearCart();
+      router.replace(
+        `/checkout/success?order=${encodeURIComponent(payload.order.orderNumber)}`
+      );
     } catch {
       setValidationError(
         "Network error while submitting your order. Please retry safely."
       );
-    } finally {
-      isSubmittingRef.current = false;
-      setIsSubmitting(false);
     }
   };
 
-  if (confirmedOrder) {
-    return (
-      <main className="w-full bg-white text-[#18181B]">
-        <div className="mx-auto max-w-3xl px-5 py-14 lg:px-8">
-          <div className="rounded-2xl border border-[#E4E4E7] bg-white p-8 shadow-sm sm:p-10">
-            <span className="inline-flex rounded-full border border-[#FBBF24] bg-amber-50 px-3.5 py-1 text-xs font-bold uppercase tracking-wider text-amber-800">
-              Cash on Delivery Order Placed
-            </span>
-            <h1 className="mt-4 text-3xl font-bold tracking-tight text-[#18181B]">
-              Thank you for your order
-            </h1>
-            <p className="mt-2 text-sm text-[#71717A]">
-              Order{" "}
-              <span className="font-semibold text-[#18181B]">
-                {confirmedOrder.orderNumber}
-              </span>{" "}
-              has been saved with status{" "}
-              <span className="font-semibold text-amber-700">
-                {confirmedOrder.orderStatus}
-              </span>{" "}
-              and Cash on Delivery payment.
-            </p>
+  const {
+    register,
+    handleSubmit,
+    formState: { errors, isSubmitting },
+  } = checkoutForm;
 
-            <div className="mt-8 rounded-xl border border-[#E4E4E7] bg-[#F8F8F8] p-5">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-[#18181B]">
-                Delivery Snapshot
-              </h2>
-              <p className="mt-2 text-sm font-semibold text-[#18181B]">
-                {confirmedOrder.shippingAddress.fullName}
-              </p>
-              <p className="mt-1 text-sm text-[#71717A]">
-                {confirmedOrder.shippingAddress.street},{" "}
-                {confirmedOrder.shippingAddress.city},{" "}
-                {confirmedOrder.shippingAddress.state} -{" "}
-                {confirmedOrder.shippingAddress.postalCode}
-              </p>
-              <p className="mt-1 text-xs text-[#71717A]">
-                Phone: {confirmedOrder.shippingAddress.phone}
-                {confirmedOrder.customerEmail
-                  ? ` • Email: ${confirmedOrder.customerEmail}`
-                  : ""}
-              </p>
-              {confirmedOrder.deliveryInstructions && (
-                <p className="mt-2 text-xs text-[#71717A]">
-                  Instructions: {confirmedOrder.deliveryInstructions}
-                </p>
-              )}
-            </div>
-
-            <div className="mt-6 space-y-3 border-t border-[#E4E4E7] pt-6">
-              {confirmedOrder.items.map((item) => (
-                <div
-                  key={item.id}
-                  className="flex items-center justify-between gap-4 text-sm"
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-[#E4E4E7] bg-[#F8F8F8]">
-                      <SafeProductImage
-                        src={item.productImage}
-                        alt={item.productName}
-                        className="h-full w-full object-cover object-center"
-                      />
-                    </div>
-                    <div>
-                      <p className="font-medium text-[#18181B]">
-                        {item.productName}
-                      </p>
-                      <p className="text-xs text-[#71717A]">
-                        {item.variant} • ₹{item.price.toLocaleString("en-IN")} ×{" "}
-                        {item.quantity}
-                      </p>
-                    </div>
-                  </div>
-                  <span className="font-semibold text-[#18181B]">
-                    ₹{item.itemSubtotal.toLocaleString("en-IN")}
-                  </span>
-                </div>
-              ))}
-
-              <div className="space-y-2 border-t border-[#E4E4E7] pt-4 text-sm">
-                <div className="flex justify-between text-[#71717A]">
-                  <span>Subtotal</span>
-                  <span className="font-medium text-[#18181B]">
-                    ₹{confirmedOrder.subtotal.toLocaleString("en-IN")}
-                  </span>
-                </div>
-                <div className="flex justify-between text-[#71717A]">
-                  <span>Delivery Charge</span>
-                  <span className="font-medium text-[#18181B]">
-                    {confirmedOrder.shippingCharge === 0
-                      ? "FREE"
-                      : `₹${confirmedOrder.shippingCharge.toLocaleString("en-IN")}`}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between border-t border-[#E4E4E7] pt-3 text-base font-bold text-[#18181B]">
-                  <span>Total Payable on Delivery (COD)</span>
-                  <span>₹{confirmedOrder.total.toLocaleString("en-IN")}</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-8 flex flex-wrap gap-3">
-              <Link
-                href={`/orders/${confirmedOrder.id}`}
-                className="rounded-lg bg-[#FBBF24] px-6 py-3 text-sm font-bold text-black transition hover:bg-amber-300"
-              >
-                View Order Details →
-              </Link>
-              <Link
-                href="/orders"
-                className="rounded-lg border border-[#E4E4E7] bg-white px-6 py-3 text-sm font-semibold text-[#18181B] transition hover:border-[#FBBF24] hover:bg-amber-50"
-              >
-                Order History
-              </Link>
-              <Link
-                href="/products"
-                className="rounded-lg border border-[#E4E4E7] bg-white px-6 py-3 text-sm font-semibold text-[#71717A] transition hover:text-[#18181B]"
-              >
-                Continue Shopping
-              </Link>
-            </div>
-          </div>
-        </div>
-      </main>
-    );
-  }
+  const {
+    register: registerAddr,
+    handleSubmit: handleSubmitAddr,
+    formState: { errors: addrErrors, isSubmitting: isSavingAddress },
+  } = newAddressForm;
 
   return (
     <main className="w-full bg-white text-[#18181B]">
-      <div className="mx-auto max-w-7xl px-5 py-10 lg:px-8">
+      <div className="mx-auto max-w-6xl px-5 py-10 lg:px-8">
         {/* Header */}
         <div className="mb-8 border-b border-[#E4E4E7] pb-6">
           <nav
@@ -619,101 +492,212 @@ export default function CheckoutPage() {
 
                 {showNewAddressModalForm && (
                   <form
-                    onSubmit={handleSaveNewAccountAddress}
+                    onSubmit={handleSubmitAddr(handleSaveNewAccountAddress)}
+                    noValidate
                     className="mt-5 grid gap-4 rounded-xl border border-[#E4E4E7] bg-[#F8F8F8] p-5 sm:grid-cols-2"
                   >
                     <p className="text-sm font-bold text-[#18181B] sm:col-span-2">
                       Save New Address to Account
                     </p>
                     <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-[#18181B]">
+                      <label
+                        htmlFor="new-addr-label"
+                        className="mb-1.5 block text-xs font-semibold text-[#18181B]"
+                      >
                         Address Label
                       </label>
                       <input
+                        id="new-addr-label"
                         type="text"
-                        value={newAddrLabel}
-                        onChange={(e) => setNewAddrLabel(e.target.value)}
-                        className="w-full rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
                         placeholder="Home / Work"
+                        aria-invalid={Boolean(addrErrors.label)}
+                        aria-describedby={
+                          addrErrors.label ? "new-addr-label-err" : undefined
+                        }
+                        {...registerAddr("label")}
+                        className="w-full rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
                       />
+                      {addrErrors.label && (
+                        <p
+                          id="new-addr-label-err"
+                          role="alert"
+                          className="mt-1 text-xs text-red-600"
+                        >
+                          {addrErrors.label.message}
+                        </p>
+                      )}
                     </div>
                     <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-[#18181B]">
+                      <label
+                        htmlFor="new-addr-fullName"
+                        className="mb-1.5 block text-xs font-semibold text-[#18181B]"
+                      >
                         Recipient Name
                       </label>
                       <input
+                        id="new-addr-fullName"
                         type="text"
-                        required
-                        value={newAddrFullName}
-                        onChange={(e) => setNewAddrFullName(e.target.value)}
-                        className="w-full rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
                         placeholder="Full name"
+                        aria-invalid={Boolean(addrErrors.fullName)}
+                        aria-describedby={
+                          addrErrors.fullName
+                            ? "new-addr-fullName-err"
+                            : undefined
+                        }
+                        {...registerAddr("fullName")}
+                        className="w-full rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
                       />
+                      {addrErrors.fullName && (
+                        <p
+                          id="new-addr-fullName-err"
+                          role="alert"
+                          className="mt-1 text-xs text-red-600"
+                        >
+                          {addrErrors.fullName.message}
+                        </p>
+                      )}
                     </div>
                     <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-[#18181B]">
+                      <label
+                        htmlFor="new-addr-phone"
+                        className="mb-1.5 block text-xs font-semibold text-[#18181B]"
+                      >
                         Phone Number
                       </label>
                       <input
+                        id="new-addr-phone"
                         type="tel"
-                        required
-                        value={newAddrPhone}
-                        onChange={(e) => setNewAddrPhone(e.target.value)}
-                        className="w-full rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
                         placeholder="+91 98765 43210"
+                        aria-invalid={Boolean(addrErrors.phone)}
+                        aria-describedby={
+                          addrErrors.phone ? "new-addr-phone-err" : undefined
+                        }
+                        {...registerAddr("phone")}
+                        className="w-full rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
                       />
+                      {addrErrors.phone && (
+                        <p
+                          id="new-addr-phone-err"
+                          role="alert"
+                          className="mt-1 text-xs text-red-600"
+                        >
+                          {addrErrors.phone.message}
+                        </p>
+                      )}
                     </div>
                     <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-[#18181B]">
+                      <label
+                        htmlFor="new-addr-postal"
+                        className="mb-1.5 block text-xs font-semibold text-[#18181B]"
+                      >
                         6-Digit PIN Code
                       </label>
                       <input
+                        id="new-addr-postal"
                         type="text"
-                        required
-                        value={newAddrPostalCode}
-                        onChange={(e) => setNewAddrPostalCode(e.target.value)}
-                        className="w-full rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
                         placeholder="560038"
+                        aria-invalid={Boolean(addrErrors.postalCode)}
+                        aria-describedby={
+                          addrErrors.postalCode
+                            ? "new-addr-postal-err"
+                            : undefined
+                        }
+                        {...registerAddr("postalCode")}
+                        className="w-full rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
                       />
+                      {addrErrors.postalCode && (
+                        <p
+                          id="new-addr-postal-err"
+                          role="alert"
+                          className="mt-1 text-xs text-red-600"
+                        >
+                          {addrErrors.postalCode.message}
+                        </p>
+                      )}
                     </div>
                     <div className="sm:col-span-2">
-                      <label className="mb-1.5 block text-xs font-semibold text-[#18181B]">
+                      <label
+                        htmlFor="new-addr-street"
+                        className="mb-1.5 block text-xs font-semibold text-[#18181B]"
+                      >
                         Street Address
                       </label>
                       <input
+                        id="new-addr-street"
                         type="text"
-                        required
-                        value={newAddrStreet}
-                        onChange={(e) => setNewAddrStreet(e.target.value)}
-                        className="w-full rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
                         placeholder="House no., building, street"
+                        aria-invalid={Boolean(addrErrors.street)}
+                        aria-describedby={
+                          addrErrors.street ? "new-addr-street-err" : undefined
+                        }
+                        {...registerAddr("street")}
+                        className="w-full rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
                       />
+                      {addrErrors.street && (
+                        <p
+                          id="new-addr-street-err"
+                          role="alert"
+                          className="mt-1 text-xs text-red-600"
+                        >
+                          {addrErrors.street.message}
+                        </p>
+                      )}
                     </div>
                     <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-[#18181B]">
+                      <label
+                        htmlFor="new-addr-city"
+                        className="mb-1.5 block text-xs font-semibold text-[#18181B]"
+                      >
                         City
                       </label>
                       <input
+                        id="new-addr-city"
                         type="text"
-                        required
-                        value={newAddrCity}
-                        onChange={(e) => setNewAddrCity(e.target.value)}
-                        className="w-full rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
                         placeholder="Bengaluru"
+                        aria-invalid={Boolean(addrErrors.city)}
+                        aria-describedby={
+                          addrErrors.city ? "new-addr-city-err" : undefined
+                        }
+                        {...registerAddr("city")}
+                        className="w-full rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
                       />
+                      {addrErrors.city && (
+                        <p
+                          id="new-addr-city-err"
+                          role="alert"
+                          className="mt-1 text-xs text-red-600"
+                        >
+                          {addrErrors.city.message}
+                        </p>
+                      )}
                     </div>
                     <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-[#18181B]">
+                      <label
+                        htmlFor="new-addr-state"
+                        className="mb-1.5 block text-xs font-semibold text-[#18181B]"
+                      >
                         State
                       </label>
                       <input
+                        id="new-addr-state"
                         type="text"
-                        required
-                        value={newAddrState}
-                        onChange={(e) => setNewAddrState(e.target.value)}
-                        className="w-full rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
                         placeholder="Karnataka"
+                        aria-invalid={Boolean(addrErrors.state)}
+                        aria-describedby={
+                          addrErrors.state ? "new-addr-state-err" : undefined
+                        }
+                        {...registerAddr("state")}
+                        className="w-full rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
                       />
+                      {addrErrors.state && (
+                        <p
+                          id="new-addr-state-err"
+                          role="alert"
+                          className="mt-1 text-xs text-red-600"
+                        >
+                          {addrErrors.state.message}
+                        </p>
+                      )}
                     </div>
                     <div className="sm:col-span-2">
                       <button
@@ -732,7 +716,12 @@ export default function CheckoutPage() {
                 {/* Active Checkout Delivery Form */}
                 <form
                   id="checkout-form"
-                  onSubmit={handlePlaceOrder}
+                  onSubmit={handleSubmit(handlePlaceOrder, () => {
+                    setValidationError(
+                      "Please fix the highlighted delivery details."
+                    );
+                  })}
+                  noValidate
                   className="mt-6 grid gap-4 border-t border-[#E4E4E7] pt-6 sm:grid-cols-2"
                 >
                   <div>
@@ -745,18 +734,27 @@ export default function CheckoutPage() {
                     <input
                       id="checkout-fullName"
                       type="text"
-                      required
-                      value={fullName}
-                      onChange={(e) => {
-                        setFullName(e.target.value);
-                        setSelectedAddressId("");
-                      }}
-                      className="w-full rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
                       placeholder="Full name for delivery"
+                      aria-invalid={Boolean(errors.fullName)}
+                      aria-describedby={
+                        errors.fullName ? "checkout-fullName-error" : undefined
+                      }
+                      {...register("fullName", {
+                        onChange: () => setSelectedAddressId(""),
+                      })}
+                      className={`w-full rounded-lg border bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none ${
+                        errors.fullName
+                          ? "border-red-400 focus:border-red-500"
+                          : "border-[#E4E4E7] focus:border-[#FBBF24]"
+                      }`}
                     />
-                    {fieldErrors.fullName && (
-                      <p className="mt-1 text-xs text-red-600">
-                        {fieldErrors.fullName}
+                    {errors.fullName && (
+                      <p
+                        id="checkout-fullName-error"
+                        role="alert"
+                        className="mt-1 text-xs text-red-600"
+                      >
+                        {errors.fullName.message}
                       </p>
                     )}
                   </div>
@@ -771,15 +769,27 @@ export default function CheckoutPage() {
                     <input
                       id="checkout-email"
                       type="email"
-                      required
-                      value={customerEmail}
-                      onChange={(e) => setCustomerEmail(e.target.value)}
-                      className="w-full rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
                       placeholder="you@example.com"
+                      aria-invalid={Boolean(errors.customerEmail)}
+                      aria-describedby={
+                        errors.customerEmail
+                          ? "checkout-email-error"
+                          : undefined
+                      }
+                      {...register("customerEmail")}
+                      className={`w-full rounded-lg border bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none ${
+                        errors.customerEmail
+                          ? "border-red-400 focus:border-red-500"
+                          : "border-[#E4E4E7] focus:border-[#FBBF24]"
+                      }`}
                     />
-                    {fieldErrors.customerEmail && (
-                      <p className="mt-1 text-xs text-red-600">
-                        {fieldErrors.customerEmail}
+                    {errors.customerEmail && (
+                      <p
+                        id="checkout-email-error"
+                        role="alert"
+                        className="mt-1 text-xs text-red-600"
+                      >
+                        {errors.customerEmail.message}
                       </p>
                     )}
                   </div>
@@ -794,18 +804,27 @@ export default function CheckoutPage() {
                     <input
                       id="checkout-phone"
                       type="tel"
-                      required
-                      value={phone}
-                      onChange={(e) => {
-                        setPhone(e.target.value);
-                        setSelectedAddressId("");
-                      }}
-                      className="w-full rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
                       placeholder="+91 98765 43210"
+                      aria-invalid={Boolean(errors.phone)}
+                      aria-describedby={
+                        errors.phone ? "checkout-phone-error" : undefined
+                      }
+                      {...register("phone", {
+                        onChange: () => setSelectedAddressId(""),
+                      })}
+                      className={`w-full rounded-lg border bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none ${
+                        errors.phone
+                          ? "border-red-400 focus:border-red-500"
+                          : "border-[#E4E4E7] focus:border-[#FBBF24]"
+                      }`}
                     />
-                    {fieldErrors.phone && (
-                      <p className="mt-1 text-xs text-red-600">
-                        {fieldErrors.phone}
+                    {errors.phone && (
+                      <p
+                        id="checkout-phone-error"
+                        role="alert"
+                        className="mt-1 text-xs text-red-600"
+                      >
+                        {errors.phone.message}
                       </p>
                     )}
                   </div>
@@ -820,18 +839,29 @@ export default function CheckoutPage() {
                     <input
                       id="checkout-postalCode"
                       type="text"
-                      required
-                      value={postalCode}
-                      onChange={(e) => {
-                        setPostalCode(e.target.value);
-                        setSelectedAddressId("");
-                      }}
-                      className="w-full rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
                       placeholder="6-digit PIN code"
+                      aria-invalid={Boolean(errors.postalCode)}
+                      aria-describedby={
+                        errors.postalCode
+                          ? "checkout-postalCode-error"
+                          : undefined
+                      }
+                      {...register("postalCode", {
+                        onChange: () => setSelectedAddressId(""),
+                      })}
+                      className={`w-full rounded-lg border bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none ${
+                        errors.postalCode
+                          ? "border-red-400 focus:border-red-500"
+                          : "border-[#E4E4E7] focus:border-[#FBBF24]"
+                      }`}
                     />
-                    {fieldErrors.postalCode && (
-                      <p className="mt-1 text-xs text-red-600">
-                        {fieldErrors.postalCode}
+                    {errors.postalCode && (
+                      <p
+                        id="checkout-postalCode-error"
+                        role="alert"
+                        className="mt-1 text-xs text-red-600"
+                      >
+                        {errors.postalCode.message}
                       </p>
                     )}
                   </div>
@@ -846,18 +876,27 @@ export default function CheckoutPage() {
                     <input
                       id="checkout-street"
                       type="text"
-                      required
-                      value={street}
-                      onChange={(e) => {
-                        setStreet(e.target.value);
-                        setSelectedAddressId("");
-                      }}
-                      className="w-full rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
                       placeholder="Apartment, house number, street, landmark"
+                      aria-invalid={Boolean(errors.street)}
+                      aria-describedby={
+                        errors.street ? "checkout-street-error" : undefined
+                      }
+                      {...register("street", {
+                        onChange: () => setSelectedAddressId(""),
+                      })}
+                      className={`w-full rounded-lg border bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none ${
+                        errors.street
+                          ? "border-red-400 focus:border-red-500"
+                          : "border-[#E4E4E7] focus:border-[#FBBF24]"
+                      }`}
                     />
-                    {fieldErrors.street && (
-                      <p className="mt-1 text-xs text-red-600">
-                        {fieldErrors.street}
+                    {errors.street && (
+                      <p
+                        id="checkout-street-error"
+                        role="alert"
+                        className="mt-1 text-xs text-red-600"
+                      >
+                        {errors.street.message}
                       </p>
                     )}
                   </div>
@@ -872,18 +911,27 @@ export default function CheckoutPage() {
                     <input
                       id="checkout-city"
                       type="text"
-                      required
-                      value={city}
-                      onChange={(e) => {
-                        setCity(e.target.value);
-                        setSelectedAddressId("");
-                      }}
-                      className="w-full rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
                       placeholder="City"
+                      aria-invalid={Boolean(errors.city)}
+                      aria-describedby={
+                        errors.city ? "checkout-city-error" : undefined
+                      }
+                      {...register("city", {
+                        onChange: () => setSelectedAddressId(""),
+                      })}
+                      className={`w-full rounded-lg border bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none ${
+                        errors.city
+                          ? "border-red-400 focus:border-red-500"
+                          : "border-[#E4E4E7] focus:border-[#FBBF24]"
+                      }`}
                     />
-                    {fieldErrors.city && (
-                      <p className="mt-1 text-xs text-red-600">
-                        {fieldErrors.city}
+                    {errors.city && (
+                      <p
+                        id="checkout-city-error"
+                        role="alert"
+                        className="mt-1 text-xs text-red-600"
+                      >
+                        {errors.city.message}
                       </p>
                     )}
                   </div>
@@ -898,18 +946,27 @@ export default function CheckoutPage() {
                     <input
                       id="checkout-state"
                       type="text"
-                      required
-                      value={stateName}
-                      onChange={(e) => {
-                        setStateName(e.target.value);
-                        setSelectedAddressId("");
-                      }}
-                      className="w-full rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
                       placeholder="State"
+                      aria-invalid={Boolean(errors.state)}
+                      aria-describedby={
+                        errors.state ? "checkout-state-error" : undefined
+                      }
+                      {...register("state", {
+                        onChange: () => setSelectedAddressId(""),
+                      })}
+                      className={`w-full rounded-lg border bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none ${
+                        errors.state
+                          ? "border-red-400 focus:border-red-500"
+                          : "border-[#E4E4E7] focus:border-[#FBBF24]"
+                      }`}
                     />
-                    {fieldErrors.state && (
-                      <p className="mt-1 text-xs text-red-600">
-                        {fieldErrors.state}
+                    {errors.state && (
+                      <p
+                        id="checkout-state-error"
+                        role="alert"
+                        className="mt-1 text-xs text-red-600"
+                      >
+                        {errors.state.message}
                       </p>
                     )}
                   </div>
@@ -925,21 +982,32 @@ export default function CheckoutPage() {
                       id="checkout-instructions"
                       rows={2}
                       maxLength={300}
-                      value={deliveryInstructions}
-                      onChange={(e) => setDeliveryInstructions(e.target.value)}
-                      className="w-full rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
                       placeholder="Gate code, preferred delivery window, or leave with security"
+                      aria-invalid={Boolean(errors.deliveryInstructions)}
+                      aria-describedby={
+                        errors.deliveryInstructions
+                          ? "checkout-instructions-error"
+                          : undefined
+                      }
+                      {...register("deliveryInstructions")}
+                      className="w-full rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
                     />
+                    {errors.deliveryInstructions && (
+                      <p
+                        id="checkout-instructions-error"
+                        role="alert"
+                        className="mt-1 text-xs text-red-600"
+                      >
+                        {errors.deliveryInstructions.message}
+                      </p>
+                    )}
                   </div>
 
                   {!selectedAddressId && (
                     <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-[#71717A] sm:col-span-2">
                       <input
                         type="checkbox"
-                        checked={saveAddressToAccount}
-                        onChange={(e) =>
-                          setSaveAddressToAccount(e.target.checked)
-                        }
+                        {...register("saveAddress")}
                         className="h-4 w-4 rounded accent-[#FBBF24]"
                       />
                       Save this delivery address to my account for future orders

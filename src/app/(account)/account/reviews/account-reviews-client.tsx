@@ -1,9 +1,12 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import Link from "next/link";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useForm, useWatch } from "react-hook-form";
 import SafeProductImage from "@/components/store/safe-product-image";
 import type { CustomerReviewDTO } from "@/lib/reviews-types";
+import { reviewSchema, type ReviewFormInput } from "@/lib/validation";
 
 type AccountReviewsClientProps = {
   initialReviews: CustomerReviewDTO[];
@@ -14,39 +17,44 @@ export default function AccountReviewsClient({
 }: AccountReviewsClientProps) {
   const [reviews, setReviews] = useState<CustomerReviewDTO[]>(initialReviews);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [rating, setRating] = useState(5);
-  const [title, setTitle] = useState("");
-  const [comment, setComment] = useState("");
-  const [isSaving, setIsSaving] = useState(false);
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
 
+  const {
+    register,
+    handleSubmit,
+    reset,
+    setValue,
+    control,
+    setError,
+    formState: { errors, isSubmitting: isSaving },
+  } = useForm<ReviewFormInput>({
+    resolver: zodResolver(reviewSchema),
+    defaultValues: {
+      rating: 5,
+      title: "",
+      comment: "",
+    },
+  });
+
+  const rating = useWatch({ control, name: "rating" });
+
   const startEdit = (review: CustomerReviewDTO) => {
     setEditingId(review.id);
-    setRating(review.rating);
-    setTitle(review.title);
-    setComment(review.comment);
+    reset({
+      rating: review.rating,
+      title: review.title,
+      comment: review.comment,
+    });
     setErrorMessage("");
     setFeedback("");
   };
 
-  const handleSaveEdit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (!editingId || isSaving) return;
-
-    const cleanTitle = title.trim();
-    const cleanComment = comment.trim();
-    if (cleanTitle.length < 3 || cleanComment.length < 10) {
-      setErrorMessage(
-        "Review title must be at least 3 characters and description at least 10 characters."
-      );
-      return;
-    }
-
-    setIsSaving(true);
+  const onSaveEdit = async (values: ReviewFormInput) => {
+    if (!editingId) return;
     setErrorMessage("");
 
     try {
@@ -56,9 +64,9 @@ export default function AccountReviewsClient({
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            rating,
-            title: cleanTitle,
-            comment: cleanComment,
+            rating: values.rating,
+            title: values.title.trim(),
+            comment: values.comment.trim(),
           }),
         }
       );
@@ -71,9 +79,20 @@ export default function AccountReviewsClient({
           updatedAt: string;
         };
         error?: string;
+        fieldErrors?: Partial<Record<keyof ReviewFormInput, string>>;
       } | null;
 
       if (!res.ok || !payload?.review) {
+        if (payload?.fieldErrors) {
+          for (const [key, msg] of Object.entries(payload.fieldErrors)) {
+            if (msg) {
+              setError(key as keyof ReviewFormInput, {
+                type: "server",
+                message: msg,
+              });
+            }
+          }
+        }
         setErrorMessage(payload?.error ?? "Unable to update review.");
         return;
       }
@@ -95,8 +114,6 @@ export default function AccountReviewsClient({
       setFeedback("Your review has been updated.");
     } catch {
       setErrorMessage("Network error while updating your review.");
-    } finally {
-      setIsSaving(false);
     }
   };
 
@@ -277,17 +294,32 @@ export default function AccountReviewsClient({
                   </div>
 
                   {isEditing ? (
-                    <form onSubmit={handleSaveEdit} className="mt-5 space-y-4">
+                    <form
+                      onSubmit={handleSubmit(onSaveEdit)}
+                      noValidate
+                      className="mt-5 space-y-4"
+                    >
                       <div>
-                        <span className="block text-xs font-semibold text-[#18181B]">
+                        <span
+                          id={`edit-rating-label-${review.id}`}
+                          className="block text-xs font-semibold text-[#18181B]"
+                        >
                           Rating
                         </span>
-                        <div className="mt-1.5 flex items-center gap-1.5">
+                        <div
+                          role="radiogroup"
+                          aria-labelledby={`edit-rating-label-${review.id}`}
+                          className="mt-1.5 flex items-center gap-1.5"
+                        >
                           {[1, 2, 3, 4, 5].map((star) => (
                             <button
                               key={star}
                               type="button"
-                              onClick={() => setRating(star)}
+                              role="radio"
+                              aria-checked={rating === star}
+                              onClick={() =>
+                                setValue("rating", star, { shouldValidate: true })
+                              }
                               aria-label={`Set rating to ${star}`}
                               className={`rounded border px-2.5 py-1 text-base ${
                                 star <= rating
@@ -302,31 +334,73 @@ export default function AccountReviewsClient({
                       </div>
 
                       <div>
-                        <label className="block text-xs font-semibold text-[#18181B]">
+                        <label
+                          htmlFor={`edit-review-title-${review.id}`}
+                          className="block text-xs font-semibold text-[#18181B]"
+                        >
                           Title
                         </label>
                         <input
+                          id={`edit-review-title-${review.id}`}
                           type="text"
-                          required
                           maxLength={120}
-                          value={title}
-                          onChange={(e) => setTitle(e.target.value)}
-                          className="mt-1.5 w-full rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
+                          aria-invalid={Boolean(errors.title)}
+                          aria-describedby={
+                            errors.title
+                              ? `edit-review-title-err-${review.id}`
+                              : undefined
+                          }
+                          {...register("title")}
+                          className={`mt-1.5 w-full rounded-lg border bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none ${
+                            errors.title
+                              ? "border-red-400 focus:border-red-500"
+                              : "border-[#E4E4E7] focus:border-[#FBBF24]"
+                          }`}
                         />
+                        {errors.title && (
+                          <p
+                            id={`edit-review-title-err-${review.id}`}
+                            role="alert"
+                            className="mt-1 text-xs font-medium text-red-600"
+                          >
+                            {errors.title.message}
+                          </p>
+                        )}
                       </div>
 
                       <div>
-                        <label className="block text-xs font-semibold text-[#18181B]">
+                        <label
+                          htmlFor={`edit-review-comment-${review.id}`}
+                          className="block text-xs font-semibold text-[#18181B]"
+                        >
                           Description
                         </label>
                         <textarea
+                          id={`edit-review-comment-${review.id}`}
                           rows={3}
-                          required
                           maxLength={2000}
-                          value={comment}
-                          onChange={(e) => setComment(e.target.value)}
-                          className="mt-1.5 w-full rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
+                          aria-invalid={Boolean(errors.comment)}
+                          aria-describedby={
+                            errors.comment
+                              ? `edit-review-comment-err-${review.id}`
+                              : undefined
+                          }
+                          {...register("comment")}
+                          className={`mt-1.5 w-full rounded-lg border bg-white px-3.5 py-2.5 text-sm text-[#18181B] outline-none ${
+                            errors.comment
+                              ? "border-red-400 focus:border-red-500"
+                              : "border-[#E4E4E7] focus:border-[#FBBF24]"
+                          }`}
                         />
+                        {errors.comment && (
+                          <p
+                            id={`edit-review-comment-err-${review.id}`}
+                            role="alert"
+                            className="mt-1 text-xs font-medium text-red-600"
+                          >
+                            {errors.comment.message}
+                          </p>
+                        )}
                       </div>
 
                       <div className="flex flex-wrap gap-3">
@@ -339,8 +413,9 @@ export default function AccountReviewsClient({
                         </button>
                         <button
                           type="button"
+                          disabled={isSaving}
                           onClick={() => setEditingId(null)}
-                          className="rounded-lg border border-[#E4E4E7] bg-white px-4 py-2 text-xs font-semibold text-[#71717A] hover:text-[#18181B]"
+                          className="rounded-lg border border-[#E4E4E7] bg-white px-4 py-2 text-xs font-semibold text-[#71717A] hover:text-[#18181B] disabled:opacity-50"
                         >
                           Cancel
                         </button>

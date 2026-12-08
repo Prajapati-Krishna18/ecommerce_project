@@ -1,7 +1,10 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useForm } from "react-hook-form";
+import { profileSchema, type ProfileFormInput } from "@/lib/validation";
 
 type ProfileData = {
   id: string;
@@ -15,18 +18,24 @@ type ProfileData = {
 
 export default function ProfilePage() {
   const [profile, setProfile] = useState<ProfileData | null>(null);
-  const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
-
   const [isLoading, setIsLoading] = useState(true);
   const [isEditing, setIsEditing] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState<{
-    name?: string;
-    phone?: string;
-  }>({});
   const [message, setMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
+
+  const {
+    register,
+    handleSubmit,
+    reset,
+    setError,
+    formState: { errors, isSubmitting },
+  } = useForm<ProfileFormInput>({
+    resolver: zodResolver(profileSchema),
+    defaultValues: {
+      name: "",
+      phone: "",
+    },
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -49,8 +58,10 @@ export default function ProfilePage() {
             );
           } else {
             setProfile(payload.profile);
-            setName(payload.profile.name);
-            setPhone(payload.profile.phone);
+            reset({
+              name: payload.profile.name,
+              phone: payload.profile.phone,
+            });
           }
         }
       } catch {
@@ -68,38 +79,9 @@ export default function ProfilePage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reset]);
 
-  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (isSaving) return;
-
-    const cleanName = name.trim();
-    const cleanPhone = phone.trim();
-    const nextErrors: { name?: string; phone?: string } = {};
-
-    if (!cleanName || cleanName.length < 2 || cleanName.length > 80) {
-      nextErrors.name = "Full name must be between 2 and 80 characters.";
-    }
-
-    if (cleanPhone) {
-      const digits = cleanPhone.replace(/\D/g, "");
-      if (
-        !/^\+?[0-9\s\-()]{7,20}$/.test(cleanPhone) ||
-        digits.length < 7 ||
-        digits.length > 15
-      ) {
-        nextErrors.phone = "Please enter a valid phone number (7–15 digits).";
-      }
-    }
-
-    if (Object.keys(nextErrors).length > 0) {
-      setFieldErrors(nextErrors);
-      return;
-    }
-
-    setIsSaving(true);
-    setFieldErrors({});
+  async function onSubmit(values: ProfileFormInput) {
     setErrorMessage("");
     setMessage("");
 
@@ -108,36 +90,45 @@ export default function ProfilePage() {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: cleanName,
-          phone: cleanPhone,
+          name: values.name.trim(),
+          phone: values.phone.trim(),
         }),
       });
 
       const payload = (await res.json().catch(() => null)) as {
         profile?: ProfileData;
         error?: string;
-        fieldErrors?: { name?: string; phone?: string };
+        fieldErrors?: Partial<Record<keyof ProfileFormInput, string>>;
       } | null;
 
       if (!res.ok || !payload?.profile) {
-        if (payload?.fieldErrors) setFieldErrors(payload.fieldErrors);
+        if (payload?.fieldErrors) {
+          for (const [key, msg] of Object.entries(payload.fieldErrors)) {
+            if (msg) {
+              setError(key as keyof ProfileFormInput, {
+                type: "server",
+                message: msg,
+              });
+            }
+          }
+        }
         setErrorMessage(payload?.error ?? "Unable to update profile.");
         return;
       }
 
       setProfile(payload.profile);
-      setName(payload.profile.name);
-      setPhone(payload.profile.phone);
+      reset({
+        name: payload.profile.name,
+        phone: payload.profile.phone,
+      });
       setIsEditing(false);
       setMessage("Profile updated in your NOVA Store account.");
     } catch {
       setErrorMessage("Network error while saving your profile.");
-    } finally {
-      setIsSaving(false);
     }
   }
 
-  const initial = (profile?.name ?? name).trim().charAt(0).toUpperCase() || "N";
+  const initial = (profile?.name ?? "N").trim().charAt(0).toUpperCase() || "N";
 
   return (
     <main className="w-full bg-white text-[#18181B]">
@@ -192,9 +183,7 @@ export default function ProfilePage() {
                   type="button"
                   onClick={() => {
                     if (isEditing && profile) {
-                      setName(profile.name);
-                      setPhone(profile.phone);
-                      setFieldErrors({});
+                      reset({ name: profile.name, phone: profile.phone });
                     }
                     setIsEditing((prev) => !prev);
                     setMessage("");
@@ -207,7 +196,11 @@ export default function ProfilePage() {
               </div>
 
               {/* Form */}
-              <form onSubmit={handleSubmit} className="p-6 sm:p-8">
+              <form
+                onSubmit={handleSubmit(onSubmit)}
+                noValidate
+                className="p-6 sm:p-8"
+              >
                 <div className="mb-7">
                   <h3 className="text-lg font-bold text-[#18181B]">
                     Personal Information
@@ -246,18 +239,25 @@ export default function ProfilePage() {
                     <input
                       id="profile-name"
                       type="text"
-                      value={name}
-                      onChange={(e) => {
-                        setName(e.target.value);
-                        setFieldErrors((prev) => ({ ...prev, name: undefined }));
-                      }}
                       disabled={!isEditing}
-                      required
-                      className="w-full rounded-xl border border-[#E4E4E7] bg-[#F8F8F8] px-4 py-3 text-sm text-[#18181B] outline-none transition focus:border-[#FBBF24] focus:bg-white disabled:cursor-not-allowed disabled:opacity-75"
+                      aria-invalid={Boolean(errors.name)}
+                      aria-describedby={
+                        errors.name ? "profile-name-error" : undefined
+                      }
+                      {...register("name")}
+                      className={`w-full rounded-xl border bg-[#F8F8F8] px-4 py-3 text-sm text-[#18181B] outline-none transition focus:bg-white disabled:cursor-not-allowed disabled:opacity-75 ${
+                        errors.name
+                          ? "border-red-400 focus:border-red-500"
+                          : "border-[#E4E4E7] focus:border-[#FBBF24]"
+                      }`}
                     />
-                    {fieldErrors.name && (
-                      <p className="mt-1.5 text-xs font-medium text-red-600">
-                        {fieldErrors.name}
+                    {errors.name && (
+                      <p
+                        id="profile-name-error"
+                        role="alert"
+                        className="mt-1.5 text-xs font-medium text-red-600"
+                      >
+                        {errors.name.message}
                       </p>
                     )}
                   </div>
@@ -288,30 +288,39 @@ export default function ProfilePage() {
                     <input
                       id="profile-phone"
                       type="tel"
-                      value={phone}
-                      onChange={(e) => {
-                        setPhone(e.target.value);
-                        setFieldErrors((prev) => ({
-                          ...prev,
-                          phone: undefined,
-                        }));
-                      }}
                       disabled={!isEditing}
                       placeholder="+91 98765 43210"
-                      className="w-full rounded-xl border border-[#E4E4E7] bg-[#F8F8F8] px-4 py-3 text-sm text-[#18181B] outline-none transition focus:border-[#FBBF24] focus:bg-white disabled:cursor-not-allowed disabled:opacity-75"
+                      aria-invalid={Boolean(errors.phone)}
+                      aria-describedby={
+                        errors.phone ? "profile-phone-error" : undefined
+                      }
+                      {...register("phone")}
+                      className={`w-full rounded-xl border bg-[#F8F8F8] px-4 py-3 text-sm text-[#18181B] outline-none transition focus:bg-white disabled:cursor-not-allowed disabled:opacity-75 ${
+                        errors.phone
+                          ? "border-red-400 focus:border-red-500"
+                          : "border-[#E4E4E7] focus:border-[#FBBF24]"
+                      }`}
                     />
-                    {fieldErrors.phone && (
-                      <p className="mt-1.5 text-xs font-medium text-red-600">
-                        {fieldErrors.phone}
+                    {errors.phone && (
+                      <p
+                        id="profile-phone-error"
+                        role="alert"
+                        className="mt-1.5 text-xs font-medium text-red-600"
+                      >
+                        {errors.phone.message}
                       </p>
                     )}
                   </div>
 
                   <div>
-                    <label className="mb-2 block text-sm font-semibold text-[#18181B]">
+                    <label
+                      htmlFor="profile-member-since"
+                      className="mb-2 block text-sm font-semibold text-[#18181B]"
+                    >
                       Member Since
                     </label>
                     <input
+                      id="profile-member-since"
                       type="text"
                       value={
                         profile?.createdAt
@@ -335,26 +344,24 @@ export default function ProfilePage() {
                   <div className="mt-8 flex flex-wrap gap-3 border-t border-[#E4E4E7] pt-6">
                     <button
                       type="submit"
-                      disabled={isSaving}
+                      disabled={isSubmitting}
                       className="rounded-full bg-[#FBBF24] px-7 py-3 text-sm font-bold text-black transition hover:bg-amber-300 disabled:opacity-50"
                     >
-                      {isSaving ? "Saving..." : "Save Changes"}
+                      {isSubmitting ? "Saving..." : "Save Changes"}
                     </button>
 
                     <button
                       type="button"
-                      disabled={isSaving}
+                      disabled={isSubmitting}
                       onClick={() => {
                         if (profile) {
-                          setName(profile.name);
-                          setPhone(profile.phone);
+                          reset({ name: profile.name, phone: profile.phone });
                         }
                         setIsEditing(false);
-                        setFieldErrors({});
                         setMessage("");
                         setErrorMessage("");
                       }}
-                      className="rounded-full border border-[#E4E4E7] bg-white px-7 py-3 text-sm font-bold text-[#18181B] hover:bg-[#F8F8F8]"
+                      className="rounded-full border border-[#E4E4E7] bg-white px-7 py-3 text-sm font-bold text-[#18181B] hover:bg-[#F8F8F8] disabled:opacity-50"
                     >
                       Cancel
                     </button>

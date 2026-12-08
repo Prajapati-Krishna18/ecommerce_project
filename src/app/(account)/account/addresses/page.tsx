@@ -1,28 +1,40 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useForm } from "react-hook-form";
 import type { SavedAddressDTO } from "@/lib/orders-service";
-
-const emptyForm = {
-  label: "Home",
-  fullName: "",
-  phone: "",
-  street: "",
-  city: "",
-  state: "",
-  postalCode: "",
-  isDefault: false,
-};
+import { addressSchema, type AddressFormInput } from "@/lib/validation";
 
 export default function AddressesPage() {
   const [addresses, setAddresses] = useState<SavedAddressDTO[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState(emptyForm);
-  const [isSaving, setIsSaving] = useState(false);
+  const [mutatingId, setMutatingId] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
+
+  const {
+    register,
+    handleSubmit,
+    reset,
+    setError,
+    formState: { errors, isSubmitting },
+  } = useForm<AddressFormInput>({
+    resolver: zodResolver(addressSchema),
+    defaultValues: {
+      label: "Home",
+      fullName: "",
+      phone: "",
+      street: "",
+      city: "",
+      state: "",
+      postalCode: "",
+      country: "India",
+      isDefault: false,
+    },
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -64,44 +76,53 @@ export default function AddressesPage() {
     };
   }, []);
 
-  async function handleAddAddress(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
+  async function onSubmit(values: AddressFormInput) {
     setMessage("");
     setErrorMessage("");
-    setIsSaving(true);
 
     try {
       const res = await fetch("/api/account/addresses", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          ...form,
-          country: "India",
+          ...values,
+          country: values.country || "India",
         }),
       });
 
       const payload = (await res.json().catch(() => null)) as {
         addresses?: SavedAddressDTO[];
         error?: string;
+        fieldErrors?: Partial<Record<keyof AddressFormInput, string>>;
       } | null;
 
       if (!res.ok || !payload?.addresses) {
+        if (payload?.fieldErrors) {
+          for (const [key, msg] of Object.entries(payload.fieldErrors)) {
+            if (msg) {
+              setError(key as keyof AddressFormInput, {
+                type: "server",
+                message: msg,
+              });
+            }
+          }
+        }
         setErrorMessage(payload?.error ?? "Unable to save address.");
         return;
       }
 
       setAddresses(payload.addresses);
-      setForm(emptyForm);
+      reset();
       setShowForm(false);
       setMessage("New address saved to your account.");
     } catch {
       setErrorMessage("Network error while saving address.");
-    } finally {
-      setIsSaving(false);
     }
   }
 
   async function handleDelete(addressId: string) {
+    if (mutatingId) return;
+    setMutatingId(addressId);
     setMessage("");
     setErrorMessage("");
 
@@ -124,10 +145,14 @@ export default function AddressesPage() {
       setMessage("Address removed successfully.");
     } catch {
       setErrorMessage("Network error while deleting address.");
+    } finally {
+      setMutatingId(null);
     }
   }
 
   async function handleSetDefault(addressId: string) {
+    if (mutatingId) return;
+    setMutatingId(addressId);
     setMessage("");
     setErrorMessage("");
 
@@ -152,6 +177,8 @@ export default function AddressesPage() {
       setMessage("Default delivery address updated.");
     } catch {
       setErrorMessage("Network error while updating default address.");
+    } finally {
+      setMutatingId(null);
     }
   }
 
@@ -193,7 +220,9 @@ export default function AddressesPage() {
           <div className="rounded-2xl border border-[#E4E4E7] bg-white p-6">
             <p className="text-sm text-[#71717A]">Default Address</p>
             <h2 className="mt-2 text-xl font-bold text-[#18181B]">
-              {defaultAddr ? `${defaultAddr.label} (${defaultAddr.city})` : "Not set"}
+              {defaultAddr
+                ? `${defaultAddr.label} (${defaultAddr.city})`
+                : "Not set"}
             </h2>
           </div>
         </div>
@@ -240,7 +269,8 @@ export default function AddressesPage() {
 
         {showForm && (
           <form
-            onSubmit={handleAddAddress}
+            onSubmit={handleSubmit(onSubmit)}
+            noValidate
             className="mb-8 rounded-2xl border border-[#E4E4E7] bg-[#F8F8F8] p-6 sm:p-8"
           >
             <h2 className="mb-6 text-xl font-bold text-[#18181B]">
@@ -249,107 +279,205 @@ export default function AddressesPage() {
 
             <div className="grid gap-5 sm:grid-cols-2">
               <div>
-                <label className="mb-2 block text-xs font-semibold text-[#18181B]">
+                <label
+                  htmlFor="addr-fullName"
+                  className="mb-2 block text-xs font-semibold text-[#18181B]"
+                >
                   Full Name
                 </label>
                 <input
-                  required
-                  value={form.fullName}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, fullName: e.target.value }))
-                  }
+                  id="addr-fullName"
                   placeholder="Enter recipient name"
-                  className="w-full rounded-xl border border-[#E4E4E7] bg-white px-4 py-3 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
+                  aria-invalid={Boolean(errors.fullName)}
+                  aria-describedby={
+                    errors.fullName ? "addr-fullName-error" : undefined
+                  }
+                  {...register("fullName")}
+                  className={`w-full rounded-xl border bg-white px-4 py-3 text-sm text-[#18181B] outline-none ${
+                    errors.fullName
+                      ? "border-red-400 focus:border-red-500"
+                      : "border-[#E4E4E7] focus:border-[#FBBF24]"
+                  }`}
                 />
+                {errors.fullName && (
+                  <p
+                    id="addr-fullName-error"
+                    role="alert"
+                    className="mt-1 text-xs font-medium text-red-600"
+                  >
+                    {errors.fullName.message}
+                  </p>
+                )}
               </div>
 
               <div>
-                <label className="mb-2 block text-xs font-semibold text-[#18181B]">
+                <label
+                  htmlFor="addr-phone"
+                  className="mb-2 block text-xs font-semibold text-[#18181B]"
+                >
                   Phone Number
                 </label>
                 <input
-                  required
-                  value={form.phone}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, phone: e.target.value }))
-                  }
+                  id="addr-phone"
                   placeholder="+91 98765 43210"
-                  className="w-full rounded-xl border border-[#E4E4E7] bg-white px-4 py-3 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
+                  aria-invalid={Boolean(errors.phone)}
+                  aria-describedby={
+                    errors.phone ? "addr-phone-error" : undefined
+                  }
+                  {...register("phone")}
+                  className={`w-full rounded-xl border bg-white px-4 py-3 text-sm text-[#18181B] outline-none ${
+                    errors.phone
+                      ? "border-red-400 focus:border-red-500"
+                      : "border-[#E4E4E7] focus:border-[#FBBF24]"
+                  }`}
                 />
+                {errors.phone && (
+                  <p
+                    id="addr-phone-error"
+                    role="alert"
+                    className="mt-1 text-xs font-medium text-red-600"
+                  >
+                    {errors.phone.message}
+                  </p>
+                )}
               </div>
 
               <div className="sm:col-span-2">
-                <label className="mb-2 block text-xs font-semibold text-[#18181B]">
+                <label
+                  htmlFor="addr-street"
+                  className="mb-2 block text-xs font-semibold text-[#18181B]"
+                >
                   Street Address
                 </label>
                 <input
-                  required
-                  value={form.street}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, street: e.target.value }))
-                  }
+                  id="addr-street"
                   placeholder="House number, street, area"
-                  className="w-full rounded-xl border border-[#E4E4E7] bg-white px-4 py-3 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
+                  aria-invalid={Boolean(errors.street)}
+                  aria-describedby={
+                    errors.street ? "addr-street-error" : undefined
+                  }
+                  {...register("street")}
+                  className={`w-full rounded-xl border bg-white px-4 py-3 text-sm text-[#18181B] outline-none ${
+                    errors.street
+                      ? "border-red-400 focus:border-red-500"
+                      : "border-[#E4E4E7] focus:border-[#FBBF24]"
+                  }`}
                 />
+                {errors.street && (
+                  <p
+                    id="addr-street-error"
+                    role="alert"
+                    className="mt-1 text-xs font-medium text-red-600"
+                  >
+                    {errors.street.message}
+                  </p>
+                )}
               </div>
 
               <div>
-                <label className="mb-2 block text-xs font-semibold text-[#18181B]">
+                <label
+                  htmlFor="addr-city"
+                  className="mb-2 block text-xs font-semibold text-[#18181B]"
+                >
                   City
                 </label>
                 <input
-                  required
-                  value={form.city}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, city: e.target.value }))
-                  }
+                  id="addr-city"
                   placeholder="Enter city"
-                  className="w-full rounded-xl border border-[#E4E4E7] bg-white px-4 py-3 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
+                  aria-invalid={Boolean(errors.city)}
+                  aria-describedby={errors.city ? "addr-city-error" : undefined}
+                  {...register("city")}
+                  className={`w-full rounded-xl border bg-white px-4 py-3 text-sm text-[#18181B] outline-none ${
+                    errors.city
+                      ? "border-red-400 focus:border-red-500"
+                      : "border-[#E4E4E7] focus:border-[#FBBF24]"
+                  }`}
                 />
+                {errors.city && (
+                  <p
+                    id="addr-city-error"
+                    role="alert"
+                    className="mt-1 text-xs font-medium text-red-600"
+                  >
+                    {errors.city.message}
+                  </p>
+                )}
               </div>
 
               <div>
-                <label className="mb-2 block text-xs font-semibold text-[#18181B]">
+                <label
+                  htmlFor="addr-state"
+                  className="mb-2 block text-xs font-semibold text-[#18181B]"
+                >
                   State
                 </label>
                 <input
-                  required
-                  value={form.state}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, state: e.target.value }))
-                  }
+                  id="addr-state"
                   placeholder="Enter state"
-                  className="w-full rounded-xl border border-[#E4E4E7] bg-white px-4 py-3 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
+                  aria-invalid={Boolean(errors.state)}
+                  aria-describedby={
+                    errors.state ? "addr-state-error" : undefined
+                  }
+                  {...register("state")}
+                  className={`w-full rounded-xl border bg-white px-4 py-3 text-sm text-[#18181B] outline-none ${
+                    errors.state
+                      ? "border-red-400 focus:border-red-500"
+                      : "border-[#E4E4E7] focus:border-[#FBBF24]"
+                  }`}
                 />
+                {errors.state && (
+                  <p
+                    id="addr-state-error"
+                    role="alert"
+                    className="mt-1 text-xs font-medium text-red-600"
+                  >
+                    {errors.state.message}
+                  </p>
+                )}
               </div>
 
               <div>
-                <label className="mb-2 block text-xs font-semibold text-[#18181B]">
+                <label
+                  htmlFor="addr-postalCode"
+                  className="mb-2 block text-xs font-semibold text-[#18181B]"
+                >
                   6-Digit PIN Code
                 </label>
                 <input
-                  required
-                  value={form.postalCode}
-                  onChange={(e) =>
-                    setForm((prev) => ({
-                      ...prev,
-                      postalCode: e.target.value,
-                    }))
-                  }
+                  id="addr-postalCode"
                   placeholder="560038"
-                  className="w-full rounded-xl border border-[#E4E4E7] bg-white px-4 py-3 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
+                  aria-invalid={Boolean(errors.postalCode)}
+                  aria-describedby={
+                    errors.postalCode ? "addr-postalCode-error" : undefined
+                  }
+                  {...register("postalCode")}
+                  className={`w-full rounded-xl border bg-white px-4 py-3 text-sm text-[#18181B] outline-none ${
+                    errors.postalCode
+                      ? "border-red-400 focus:border-red-500"
+                      : "border-[#E4E4E7] focus:border-[#FBBF24]"
+                  }`}
                 />
+                {errors.postalCode && (
+                  <p
+                    id="addr-postalCode-error"
+                    role="alert"
+                    className="mt-1 text-xs font-medium text-red-600"
+                  >
+                    {errors.postalCode.message}
+                  </p>
+                )}
               </div>
 
               <div>
-                <label className="mb-2 block text-xs font-semibold text-[#18181B]">
+                <label
+                  htmlFor="addr-label"
+                  className="mb-2 block text-xs font-semibold text-[#18181B]"
+                >
                   Address Label
                 </label>
                 <select
-                  value={form.label}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, label: e.target.value }))
-                  }
+                  id="addr-label"
+                  {...register("label")}
                   className="w-full rounded-xl border border-[#E4E4E7] bg-white px-4 py-3 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
                 >
                   <option value="Home">Home</option>
@@ -362,19 +490,20 @@ export default function AddressesPage() {
             <div className="mt-7 flex flex-wrap gap-3">
               <button
                 type="submit"
-                disabled={isSaving}
+                disabled={isSubmitting}
                 className="rounded-full bg-[#FBBF24] px-7 py-3 text-sm font-bold text-black transition hover:bg-amber-300 disabled:opacity-50"
               >
-                {isSaving ? "Saving..." : "Save Address"}
+                {isSubmitting ? "Saving..." : "Save Address"}
               </button>
 
               <button
                 type="button"
+                disabled={isSubmitting}
                 onClick={() => {
                   setShowForm(false);
-                  setForm(emptyForm);
+                  reset();
                 }}
-                className="rounded-full border border-[#E4E4E7] bg-white px-7 py-3 text-sm font-bold text-[#18181B] hover:bg-zinc-100"
+                className="rounded-full border border-[#E4E4E7] bg-white px-7 py-3 text-sm font-bold text-[#18181B] hover:bg-zinc-100 disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -402,58 +531,63 @@ export default function AddressesPage() {
           </div>
         ) : (
           <div className="grid gap-4 sm:grid-cols-2">
-            {addresses.map((address) => (
-              <article
-                key={address.id}
-                className={`rounded-2xl border p-6 ${
-                  address.isDefault
-                    ? "border-[#FBBF24] bg-amber-50/50"
-                    : "border-[#E4E4E7] bg-white"
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="rounded-md border border-[#E4E4E7] bg-white px-2.5 py-1 text-xs font-bold uppercase tracking-wider text-[#18181B]">
-                    {address.label}
-                  </span>
-                  {address.isDefault && (
-                    <span className="rounded-full bg-[#FBBF24] px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-black">
-                      Default
+            {addresses.map((address) => {
+              const isMutating = mutatingId === address.id;
+              return (
+                <article
+                  key={address.id}
+                  className={`rounded-2xl border p-6 ${
+                    address.isDefault
+                      ? "border-[#FBBF24] bg-amber-50/50"
+                      : "border-[#E4E4E7] bg-white"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="rounded-md border border-[#E4E4E7] bg-white px-2.5 py-1 text-xs font-bold uppercase tracking-wider text-[#18181B]">
+                      {address.label}
                     </span>
-                  )}
-                </div>
+                    {address.isDefault && (
+                      <span className="rounded-full bg-[#FBBF24] px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-black">
+                        Default
+                      </span>
+                    )}
+                  </div>
 
-                <h3 className="mt-4 font-bold text-[#18181B]">
-                  {address.fullName}
-                </h3>
-                <p className="mt-1.5 text-sm leading-6 text-[#71717A]">
-                  {address.street}
-                  <br />
-                  {address.city}, {address.state} - {address.postalCode}
-                </p>
-                <p className="mt-2 text-xs font-semibold text-[#18181B]">
-                  Phone: {address.phone}
-                </p>
+                  <h3 className="mt-4 font-bold text-[#18181B]">
+                    {address.fullName}
+                  </h3>
+                  <p className="mt-1.5 text-sm leading-6 text-[#71717A]">
+                    {address.street}
+                    <br />
+                    {address.city}, {address.state} - {address.postalCode}
+                  </p>
+                  <p className="mt-2 text-xs font-semibold text-[#18181B]">
+                    Phone: {address.phone}
+                  </p>
 
-                <div className="mt-5 flex flex-wrap gap-3 border-t border-[#E4E4E7] pt-4">
-                  {!address.isDefault && (
+                  <div className="mt-5 flex flex-wrap gap-3 border-t border-[#E4E4E7] pt-4">
+                    {!address.isDefault && (
+                      <button
+                        type="button"
+                        disabled={Boolean(mutatingId)}
+                        onClick={() => handleSetDefault(address.id)}
+                        className="text-xs font-bold text-amber-700 underline underline-offset-4 hover:text-[#18181B] disabled:opacity-50"
+                      >
+                        {isMutating ? "Updating..." : "Set as Default"}
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => handleSetDefault(address.id)}
-                      className="text-xs font-bold text-amber-700 underline underline-offset-4 hover:text-[#18181B]"
+                      disabled={Boolean(mutatingId)}
+                      onClick={() => handleDelete(address.id)}
+                      className="text-xs font-semibold text-red-600 hover:underline disabled:opacity-50"
                     >
-                      Set as Default
+                      {isMutating ? "Removing..." : "Remove"}
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(address.id)}
-                    className="text-xs font-semibold text-red-600 hover:underline"
-                  >
-                    Remove
-                  </button>
-                </div>
-              </article>
-            ))}
+                  </div>
+                </article>
+              );
+            })}
           </div>
         )}
       </div>

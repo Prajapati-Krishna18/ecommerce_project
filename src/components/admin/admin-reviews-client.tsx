@@ -436,6 +436,7 @@ export default function AdminReviewsClient({
                     <div className="flex w-full flex-wrap items-center gap-2">
                       <input
                         type="text"
+                        aria-label="Moderation reason"
                         value={hideReason}
                         onChange={(e) => setHideReason(e.target.value)}
                         placeholder="Optional moderation reason (e.g. Spam or off-topic)"

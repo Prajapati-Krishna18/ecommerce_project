@@ -1,23 +1,23 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useForm, useWatch } from "react-hook-form";
 import { categoriesData } from "@/lib/data/categories";
-import { validateImageUrls } from "@/lib/image-utils";
 import type { ProductDTO } from "@/lib/products-service";
 import {
   PRODUCT_CATEGORIES,
   type ProductCategory,
 } from "@/lib/product-constants";
+import { productFormSchema, type ProductFormValues } from "@/lib/validation";
 import ProductImageManager from "@/components/admin/product-image-manager";
 
 type ProductFormProps = {
   mode: "create" | "edit";
   initialProduct?: ProductDTO;
 };
-
-type FormErrors = Record<string, string>;
 
 function toSlug(input: string): string {
   return input
@@ -30,140 +30,57 @@ function toSlug(input: string): string {
 export default function ProductForm({ mode, initialProduct }: ProductFormProps) {
   const router = useRouter();
 
-  const [name, setName] = useState(initialProduct?.name ?? "");
-  const [slug, setSlug] = useState(initialProduct?.slug ?? "");
-  const [slugEditedManually, setSlugEditedManually] = useState(
-    mode === "edit"
-  );
-  const [sku, setSku] = useState(initialProduct?.sku ?? "");
-  const [brand, setBrand] = useState(initialProduct?.brand ?? "");
-  const [category, setCategory] = useState<ProductCategory>(
-    initialProduct?.category ?? "Electronics"
-  );
-  const [subCategory, setSubCategory] = useState(
-    initialProduct?.subCategory ?? "Audio"
-  );
-  const [price, setPrice] = useState(
-    initialProduct ? String(initialProduct.price) : ""
-  );
-  const [originalPrice, setOriginalPrice] = useState(
-    initialProduct ? String(initialProduct.originalPrice) : ""
-  );
-  const [stock, setStock] = useState(
-    initialProduct ? String(initialProduct.stock) : "0"
-  );
-  const [shortDescription, setShortDescription] = useState(
-    initialProduct?.shortDescription ?? ""
-  );
-  const [description, setDescription] = useState(
-    initialProduct?.description ?? ""
-  );
-  const [images, setImages] = useState<string[]>(initialProduct?.images ?? []);
-  const [colors, setColors] = useState(
-    initialProduct?.colors.join(", ") ?? ""
-  );
-  const [sizes, setSizes] = useState(initialProduct?.sizes.join(", ") ?? "");
-  const [highlights, setHighlights] = useState(
-    initialProduct?.features.join("\n") ?? ""
-  );
-  const [featured, setFeatured] = useState(initialProduct?.featured ?? false);
-  const [isActive, setIsActive] = useState(initialProduct?.isActive ?? true);
-
-  const [errors, setErrors] = useState<FormErrors>({});
+  const [slugEditedManually, setSlugEditedManually] = useState(mode === "edit");
   const [statusError, setStatusError] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
   const [savedProductId, setSavedProductId] = useState(
     initialProduct?.id ?? ""
   );
-  const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const {
+    register,
+    handleSubmit,
+    control,
+    setValue,
+    setError,
+    formState: { errors, isSubmitting },
+  } = useForm<ProductFormValues>({
+    resolver: zodResolver(productFormSchema),
+    defaultValues: {
+      name: initialProduct?.name ?? "",
+      slug: initialProduct?.slug ?? "",
+      sku: initialProduct?.sku ?? "",
+      brand: initialProduct?.brand ?? "",
+      category: initialProduct?.category ?? "Electronics",
+      subCategory: initialProduct?.subCategory ?? "Audio",
+      price: initialProduct ? String(initialProduct.price) : "",
+      originalPrice: initialProduct ? String(initialProduct.originalPrice) : "",
+      stock: initialProduct ? String(initialProduct.stock) : "0",
+      shortDescription: initialProduct?.shortDescription ?? "",
+      description: initialProduct?.description ?? "",
+      images: initialProduct?.images ?? [],
+      colors: initialProduct?.colors.join(", ") ?? "",
+      sizes: initialProduct?.sizes.join(", ") ?? "",
+      highlights: initialProduct?.features.join("\n") ?? "",
+      featured: initialProduct?.featured ?? false,
+      isActive: initialProduct?.isActive ?? true,
+    },
+  });
+
+  const category = useWatch({ control, name: "category" });
+  const images = useWatch({ control, name: "images" });
   const selectedCategoryInfo = categoriesData.find(
     (c) => c.name === category
   );
 
-  const handleNameChange = (value: string) => {
-    setName(value);
-    if (!slugEditedManually) {
-      setSlug(toSlug(value));
-    }
-    setErrors((prev) => ({ ...prev, name: undefined as unknown as string }));
-  };
-
-  const validateClientForm = (): FormErrors => {
-    const nextErrors: FormErrors = {};
-
-    if (!name.trim() || name.trim().length > 160) {
-      nextErrors.name = "Product name is required (max 160 characters).";
-    }
-    if (!toSlug(slug)) {
-      nextErrors.slug = "A valid URL slug is required.";
-    }
-    if (!sku.trim()) {
-      nextErrors.sku = "SKU is required.";
-    }
-    if (!brand.trim()) {
-      nextErrors.brand = "Brand is required.";
-    }
-    if (!subCategory.trim()) {
-      nextErrors.subCategory = "Subcategory is required.";
-    }
-
-    const numPrice = Number(price);
-    if (price === "" || !Number.isFinite(numPrice) || numPrice < 0) {
-      nextErrors.price = "Price must be a valid number (0 or greater).";
-    }
-
-    const numOriginalPrice =
-      originalPrice === "" ? numPrice : Number(originalPrice);
-    if (!Number.isFinite(numOriginalPrice) || numOriginalPrice < 0) {
-      nextErrors.originalPrice =
-        "Original price must be a valid number (0 or greater).";
-    }
-
-    const numStock = Number(stock);
-    if (stock === "" || !Number.isInteger(numStock) || numStock < 0) {
-      nextErrors.stock = "Stock quantity must be a whole number (0 or greater).";
-    }
-
-    if (!shortDescription.trim() || shortDescription.trim().length > 260) {
-      nextErrors.shortDescription =
-        "Short description is required (max 260 characters).";
-    }
-    if (!description.trim()) {
-      nextErrors.description = "Full product description is required.";
-    }
-
-    const { validUrls, invalidUrls } = validateImageUrls(images);
-    if (invalidUrls.length > 0) {
-      nextErrors.images = `Invalid image URL: ${invalidUrls[0]}`;
-    } else if (validUrls.length === 0) {
-      nextErrors.images = "Add at least one valid product image URL.";
-    }
-
-    return nextErrors;
-  };
-
-  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (isSubmitting) return;
-
+  const onSubmit = async (values: ProductFormValues) => {
     setStatusError("");
     setSuccessMessage("");
 
-    const validationErrors = validateClientForm();
-    if (Object.keys(validationErrors).length > 0) {
-      setErrors(validationErrors);
-      setStatusError("Please fix the highlighted fields before saving.");
-      return;
-    }
-
-    setErrors({});
-    setIsSubmitting(true);
-
     const specifications: Record<string, string> = {};
-    if (colors.trim()) specifications.Colors = colors.trim();
-    if (sizes.trim()) specifications.Options = sizes.trim();
-    const cleanedHighlights = highlights
+    if (values.colors.trim()) specifications.Colors = values.colors.trim();
+    if (values.sizes.trim()) specifications.Options = values.sizes.trim();
+    const cleanedHighlights = values.highlights
       .split(/\r?\n|\|/)
       .map((item) => item.trim())
       .filter(Boolean)
@@ -171,20 +88,23 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
     if (cleanedHighlights) specifications.Highlights = cleanedHighlights;
 
     const payload = {
-      name: name.trim(),
-      slug: toSlug(slug),
-      sku: sku.trim().toUpperCase(),
-      brand: brand.trim(),
-      category,
-      subCategory: subCategory.trim(),
-      price: Number(price),
-      originalPrice: originalPrice === "" ? Number(price) : Number(originalPrice),
-      stock: Number(stock),
-      shortDescription: shortDescription.trim(),
-      description: description.trim(),
-      images,
-      featured,
-      isActive,
+      name: values.name.trim(),
+      slug: toSlug(values.slug),
+      sku: values.sku.trim().toUpperCase(),
+      brand: values.brand.trim(),
+      category: values.category,
+      subCategory: values.subCategory.trim(),
+      price: Number(values.price),
+      originalPrice:
+        values.originalPrice.trim() === ""
+          ? Number(values.price)
+          : Number(values.originalPrice),
+      stock: Number(values.stock),
+      shortDescription: values.shortDescription.trim(),
+      description: values.description.trim(),
+      images: values.images,
+      featured: values.featured,
+      isActive: values.isActive,
       specifications,
     };
 
@@ -204,13 +124,20 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
       const data = (await response.json().catch(() => ({}))) as {
         error?: string;
         message?: string;
-        fieldErrors?: FormErrors;
+        fieldErrors?: Partial<Record<keyof ProductFormValues, string>>;
         product?: ProductDTO;
       };
 
       if (!response.ok) {
         if (data.fieldErrors) {
-          setErrors(data.fieldErrors);
+          for (const [key, msg] of Object.entries(data.fieldErrors)) {
+            if (msg) {
+              setError(key as keyof ProductFormValues, {
+                type: "server",
+                message: msg,
+              });
+            }
+          }
         }
         setStatusError(data.error ?? "Failed to save product.");
         return;
@@ -230,13 +157,17 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
       router.refresh();
     } catch {
       setStatusError("Network error while saving product. Please try again.");
-    } finally {
-      setIsSubmitting(false);
     }
   };
 
   return (
-    <form onSubmit={handleSubmit} noValidate className="space-y-6">
+    <form
+      onSubmit={handleSubmit(onSubmit, () => {
+        setStatusError("Please fix the highlighted fields before saving.");
+      })}
+      noValidate
+      className="space-y-6"
+    >
       {statusError && (
         <div
           role="alert"
@@ -285,9 +216,18 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
             <input
               id="prod-name"
               type="text"
-              value={name}
-              onChange={(e) => handleNameChange(e.target.value)}
               placeholder="e.g. Studio Wireless Headphones"
+              aria-invalid={Boolean(errors.name)}
+              aria-describedby={errors.name ? "prod-name-error" : undefined}
+              {...register("name", {
+                onChange: (e) => {
+                  if (!slugEditedManually) {
+                    setValue("slug", toSlug(e.target.value), {
+                      shouldValidate: true,
+                    });
+                  }
+                },
+              })}
               className={`mt-1.5 w-full rounded-lg border bg-white px-4 py-2.5 text-sm text-[#18181B] outline-none ${
                 errors.name
                   ? "border-red-400 focus:border-red-500"
@@ -295,8 +235,12 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
               }`}
             />
             {errors.name && (
-              <p className="mt-1 text-xs font-medium text-red-600">
-                {errors.name}
+              <p
+                id="prod-name-error"
+                role="alert"
+                className="mt-1 text-xs font-medium text-red-600"
+              >
+                {errors.name.message}
               </p>
             )}
           </div>
@@ -311,13 +255,12 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
             <input
               id="prod-slug"
               type="text"
-              value={slug}
-              onChange={(e) => {
-                setSlugEditedManually(true);
-                setSlug(e.target.value);
-                setErrors((prev) => ({ ...prev, slug: "" }));
-              }}
               placeholder="studio-wireless-headphones"
+              aria-invalid={Boolean(errors.slug)}
+              aria-describedby={errors.slug ? "prod-slug-error" : undefined}
+              {...register("slug", {
+                onChange: () => setSlugEditedManually(true),
+              })}
               className={`mt-1.5 w-full rounded-lg border bg-white px-4 py-2.5 text-sm text-[#18181B] outline-none ${
                 errors.slug
                   ? "border-red-400 focus:border-red-500"
@@ -325,8 +268,12 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
               }`}
             />
             {errors.slug && (
-              <p className="mt-1 text-xs font-medium text-red-600">
-                {errors.slug}
+              <p
+                id="prod-slug-error"
+                role="alert"
+                className="mt-1 text-xs font-medium text-red-600"
+              >
+                {errors.slug.message}
               </p>
             )}
           </div>
@@ -341,12 +288,14 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
             <input
               id="prod-sku"
               type="text"
-              value={sku}
-              onChange={(e) => {
-                setSku(e.target.value.toUpperCase());
-                setErrors((prev) => ({ ...prev, sku: "" }));
-              }}
               placeholder="NOVA-ELEC-015"
+              aria-invalid={Boolean(errors.sku)}
+              aria-describedby={errors.sku ? "prod-sku-error" : undefined}
+              {...register("sku", {
+                onChange: (e) => {
+                  setValue("sku", e.target.value.toUpperCase());
+                },
+              })}
               className={`mt-1.5 w-full rounded-lg border bg-white px-4 py-2.5 text-sm uppercase text-[#18181B] outline-none ${
                 errors.sku
                   ? "border-red-400 focus:border-red-500"
@@ -354,8 +303,12 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
               }`}
             />
             {errors.sku && (
-              <p className="mt-1 text-xs font-medium text-red-600">
-                {errors.sku}
+              <p
+                id="prod-sku-error"
+                role="alert"
+                className="mt-1 text-xs font-medium text-red-600"
+              >
+                {errors.sku.message}
               </p>
             )}
           </div>
@@ -370,12 +323,10 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
             <input
               id="prod-brand"
               type="text"
-              value={brand}
-              onChange={(e) => {
-                setBrand(e.target.value);
-                setErrors((prev) => ({ ...prev, brand: "" }));
-              }}
               placeholder="NOVA, SoundMax, Urban, Classic"
+              aria-invalid={Boolean(errors.brand)}
+              aria-describedby={errors.brand ? "prod-brand-error" : undefined}
+              {...register("brand")}
               className={`mt-1.5 w-full rounded-lg border bg-white px-4 py-2.5 text-sm text-[#18181B] outline-none ${
                 errors.brand
                   ? "border-red-400 focus:border-red-500"
@@ -383,8 +334,12 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
               }`}
             />
             {errors.brand && (
-              <p className="mt-1 text-xs font-medium text-red-600">
-                {errors.brand}
+              <p
+                id="prod-brand-error"
+                role="alert"
+                className="mt-1 text-xs font-medium text-red-600"
+              >
+                {errors.brand.message}
               </p>
             )}
           </div>
@@ -398,15 +353,23 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
             </label>
             <select
               id="prod-category"
-              value={category}
-              onChange={(e) => {
-                const nextCat = e.target.value as ProductCategory;
-                setCategory(nextCat);
-                const catInfo = categoriesData.find((c) => c.name === nextCat);
-                if (catInfo && catInfo.subCategories.length > 0) {
-                  setSubCategory(catInfo.subCategories[0].name);
-                }
-              }}
+              aria-invalid={Boolean(errors.category)}
+              aria-describedby={
+                errors.category ? "prod-category-error" : undefined
+              }
+              {...register("category", {
+                onChange: (e) => {
+                  const nextCat = e.target.value as ProductCategory;
+                  const catInfo = categoriesData.find(
+                    (c) => c.name === nextCat
+                  );
+                  if (catInfo && catInfo.subCategories.length > 0) {
+                    setValue("subCategory", catInfo.subCategories[0].name, {
+                      shouldValidate: true,
+                    });
+                  }
+                },
+              })}
               className="mt-1.5 w-full rounded-lg border border-[#E4E4E7] bg-white px-4 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
             >
               {PRODUCT_CATEGORIES.map((cat) => (
@@ -415,6 +378,15 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
                 </option>
               ))}
             </select>
+            {errors.category && (
+              <p
+                id="prod-category-error"
+                role="alert"
+                className="mt-1 text-xs font-medium text-red-600"
+              >
+                {errors.category.message}
+              </p>
+            )}
           </div>
 
           <div>
@@ -428,12 +400,12 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
               id="prod-subcategory"
               list="subcategory-suggestions"
               type="text"
-              value={subCategory}
-              onChange={(e) => {
-                setSubCategory(e.target.value);
-                setErrors((prev) => ({ ...prev, subCategory: "" }));
-              }}
               placeholder="e.g. Audio, Shoes, Home Decor"
+              aria-invalid={Boolean(errors.subCategory)}
+              aria-describedby={
+                errors.subCategory ? "prod-subcategory-error" : undefined
+              }
+              {...register("subCategory")}
               className={`mt-1.5 w-full rounded-lg border bg-white px-4 py-2.5 text-sm text-[#18181B] outline-none ${
                 errors.subCategory
                   ? "border-red-400 focus:border-red-500"
@@ -446,8 +418,12 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
               ))}
             </datalist>
             {errors.subCategory && (
-              <p className="mt-1 text-xs font-medium text-red-600">
-                {errors.subCategory}
+              <p
+                id="prod-subcategory-error"
+                role="alert"
+                className="mt-1 text-xs font-medium text-red-600"
+              >
+                {errors.subCategory.message}
               </p>
             )}
           </div>
@@ -472,12 +448,10 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
               type="number"
               min="0"
               step="1"
-              value={price}
-              onChange={(e) => {
-                setPrice(e.target.value);
-                setErrors((prev) => ({ ...prev, price: "" }));
-              }}
               placeholder="2499"
+              aria-invalid={Boolean(errors.price)}
+              aria-describedby={errors.price ? "prod-price-error" : undefined}
+              {...register("price")}
               className={`mt-1.5 w-full rounded-lg border bg-white px-4 py-2.5 text-sm text-[#18181B] outline-none ${
                 errors.price
                   ? "border-red-400 focus:border-red-500"
@@ -485,8 +459,12 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
               }`}
             />
             {errors.price && (
-              <p className="mt-1 text-xs font-medium text-red-600">
-                {errors.price}
+              <p
+                id="prod-price-error"
+                role="alert"
+                className="mt-1 text-xs font-medium text-red-600"
+              >
+                {errors.price.message}
               </p>
             )}
           </div>
@@ -503,12 +481,12 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
               type="number"
               min="0"
               step="1"
-              value={originalPrice}
-              onChange={(e) => {
-                setOriginalPrice(e.target.value);
-                setErrors((prev) => ({ ...prev, originalPrice: "" }));
-              }}
               placeholder="3499"
+              aria-invalid={Boolean(errors.originalPrice)}
+              aria-describedby={
+                errors.originalPrice ? "prod-orig-price-error" : undefined
+              }
+              {...register("originalPrice")}
               className={`mt-1.5 w-full rounded-lg border bg-white px-4 py-2.5 text-sm text-[#18181B] outline-none ${
                 errors.originalPrice
                   ? "border-red-400 focus:border-red-500"
@@ -516,8 +494,12 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
               }`}
             />
             {errors.originalPrice && (
-              <p className="mt-1 text-xs font-medium text-red-600">
-                {errors.originalPrice}
+              <p
+                id="prod-orig-price-error"
+                role="alert"
+                className="mt-1 text-xs font-medium text-red-600"
+              >
+                {errors.originalPrice.message}
               </p>
             )}
           </div>
@@ -534,12 +516,10 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
               type="number"
               min="0"
               step="1"
-              value={stock}
-              onChange={(e) => {
-                setStock(e.target.value);
-                setErrors((prev) => ({ ...prev, stock: "" }));
-              }}
               placeholder="25"
+              aria-invalid={Boolean(errors.stock)}
+              aria-describedby={errors.stock ? "prod-stock-error" : undefined}
+              {...register("stock")}
               className={`mt-1.5 w-full rounded-lg border bg-white px-4 py-2.5 text-sm text-[#18181B] outline-none ${
                 errors.stock
                   ? "border-red-400 focus:border-red-500"
@@ -547,8 +527,12 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
               }`}
             />
             {errors.stock && (
-              <p className="mt-1 text-xs font-medium text-red-600">
-                {errors.stock}
+              <p
+                id="prod-stock-error"
+                role="alert"
+                className="mt-1 text-xs font-medium text-red-600"
+              >
+                {errors.stock.message}
               </p>
             )}
           </div>
@@ -558,8 +542,7 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
           <label className="flex cursor-pointer items-center gap-2.5 text-sm font-medium text-[#18181B]">
             <input
               type="checkbox"
-              checked={isActive}
-              onChange={(e) => setIsActive(e.target.checked)}
+              {...register("isActive")}
               className="h-4 w-4 accent-[#FBBF24]"
             />
             Available on storefront (Active)
@@ -568,8 +551,7 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
           <label className="flex cursor-pointer items-center gap-2.5 text-sm font-medium text-[#18181B]">
             <input
               type="checkbox"
-              checked={featured}
-              onChange={(e) => setFeatured(e.target.checked)}
+              {...register("featured")}
               className="h-4 w-4 accent-[#FBBF24]"
             />
             Featured product
@@ -592,12 +574,12 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
               id="prod-short-desc"
               type="text"
               maxLength={260}
-              value={shortDescription}
-              onChange={(e) => {
-                setShortDescription(e.target.value);
-                setErrors((prev) => ({ ...prev, shortDescription: "" }));
-              }}
               placeholder="Concise one-line summary shown on cards and previews"
+              aria-invalid={Boolean(errors.shortDescription)}
+              aria-describedby={
+                errors.shortDescription ? "prod-short-desc-error" : undefined
+              }
+              {...register("shortDescription")}
               className={`mt-1.5 w-full rounded-lg border bg-white px-4 py-2.5 text-sm text-[#18181B] outline-none ${
                 errors.shortDescription
                   ? "border-red-400 focus:border-red-500"
@@ -605,8 +587,12 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
               }`}
             />
             {errors.shortDescription && (
-              <p className="mt-1 text-xs font-medium text-red-600">
-                {errors.shortDescription}
+              <p
+                id="prod-short-desc-error"
+                role="alert"
+                className="mt-1 text-xs font-medium text-red-600"
+              >
+                {errors.shortDescription.message}
               </p>
             )}
           </div>
@@ -621,12 +607,12 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
             <textarea
               id="prod-desc"
               rows={4}
-              value={description}
-              onChange={(e) => {
-                setDescription(e.target.value);
-                setErrors((prev) => ({ ...prev, description: "" }));
-              }}
               placeholder="Detailed product overview, materials, and usage notes"
+              aria-invalid={Boolean(errors.description)}
+              aria-describedby={
+                errors.description ? "prod-desc-error" : undefined
+              }
+              {...register("description")}
               className={`mt-1.5 w-full rounded-lg border bg-white px-4 py-2.5 text-sm text-[#18181B] outline-none ${
                 errors.description
                   ? "border-red-400 focus:border-red-500"
@@ -634,8 +620,12 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
               }`}
             />
             {errors.description && (
-              <p className="mt-1 text-xs font-medium text-red-600">
-                {errors.description}
+              <p
+                id="prod-desc-error"
+                role="alert"
+                className="mt-1 text-xs font-medium text-red-600"
+              >
+                {errors.description.message}
               </p>
             )}
           </div>
@@ -646,10 +636,9 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
       <ProductImageManager
         images={images}
         onChange={(next) => {
-          setImages(next);
-          setErrors((prev) => ({ ...prev, images: "" }));
+          setValue("images", next, { shouldValidate: true });
         }}
-        error={errors.images}
+        error={errors.images?.message}
       />
 
       {/* Variants & Key Features */}
@@ -673,9 +662,8 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
             <input
               id="prod-colors"
               type="text"
-              value={colors}
-              onChange={(e) => setColors(e.target.value)}
               placeholder="Black, White, Silver"
+              {...register("colors")}
               className="mt-1.5 w-full rounded-lg border border-[#E4E4E7] bg-white px-4 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
             />
           </div>
@@ -690,9 +678,8 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
             <input
               id="prod-sizes"
               type="text"
-              value={sizes}
-              onChange={(e) => setSizes(e.target.value)}
               placeholder="Standard, Large"
+              {...register("sizes")}
               className="mt-1.5 w-full rounded-lg border border-[#E4E4E7] bg-white px-4 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
             />
           </div>
@@ -707,9 +694,10 @@ export default function ProductForm({ mode, initialProduct }: ProductFormProps) 
             <textarea
               id="prod-highlights"
               rows={3}
-              value={highlights}
-              onChange={(e) => setHighlights(e.target.value)}
-              placeholder={"Active Noise Cancellation\n40-hour battery life\nUSB-C fast charging"}
+              placeholder={
+                "Active Noise Cancellation\n40-hour battery life\nUSB-C fast charging"
+              }
+              {...register("highlights")}
               className="mt-1.5 w-full rounded-lg border border-[#E4E4E7] bg-white px-4 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#FBBF24]"
             />
           </div>

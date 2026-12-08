@@ -1,16 +1,9 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
-
-type ContactFieldErrors = {
-  name?: string;
-  email?: string;
-  phone?: string;
-  subject?: string;
-  message?: string;
-};
-
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+import { useState } from "react";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useForm, useWatch } from "react-hook-form";
+import { contactSchema, type ContactFormInput } from "@/lib/validation";
 
 function createInquiryKey(): string {
   if (
@@ -23,84 +16,39 @@ function createInquiryKey(): string {
 }
 
 export default function ContactForm() {
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
-  const [subject, setSubject] = useState("");
-  const [message, setMessage] = useState("");
-
-  const [errors, setErrors] = useState<ContactFieldErrors>({});
-  const [isSubmitting, setIsSubmitting] = useState(false);
   const [statusBanner, setStatusBanner] = useState<{
     type: "success" | "error";
     text: string;
   } | null>(null);
 
-  const idempotencyKeyRef = useRef<string>("");
-  const isSubmittingRef = useRef(false);
+  const [idempotencyKey, setIdempotencyKey] = useState<string>("");
 
-  const validateClient = (): ContactFieldErrors => {
-    const nextErrors: ContactFieldErrors = {};
+  const {
+    register,
+    handleSubmit,
+    reset,
+    control,
+    setError,
+    formState: { errors, isSubmitting },
+  } = useForm<ContactFormInput>({
+    resolver: zodResolver(contactSchema),
+    defaultValues: {
+      name: "",
+      email: "",
+      phone: "",
+      subject: "",
+      message: "",
+    },
+  });
 
-    const cleanName = name.trim();
-    const cleanEmail = email.trim();
-    const cleanPhone = phone.trim();
-    const cleanSubject = subject.trim();
-    const cleanMessage = message.trim();
+  const messageValue = useWatch({ control, name: "message" }) ?? "";
 
-    if (!cleanName || cleanName.length < 2) {
-      nextErrors.name = "Customer name must be at least 2 characters.";
+  const onSubmit = async (values: ContactFormInput) => {
+    const activeKey = idempotencyKey || createInquiryKey();
+    if (!idempotencyKey) {
+      setIdempotencyKey(activeKey);
     }
 
-    if (!cleanEmail || !EMAIL_PATTERN.test(cleanEmail)) {
-      nextErrors.email = "Please enter a valid email address.";
-    }
-
-    if (cleanPhone) {
-      const digits = cleanPhone.replace(/\D/g, "");
-      if (
-        !/^\+?[0-9\s\-()]{7,25}$/.test(cleanPhone) ||
-        digits.length < 7 ||
-        digits.length > 15
-      ) {
-        nextErrors.phone = "Please enter a valid phone number (optional).";
-      }
-    }
-
-    if (!cleanSubject || cleanSubject.length < 3) {
-      nextErrors.subject = "Subject must be at least 3 characters.";
-    }
-
-    if (!cleanMessage || cleanMessage.length < 10) {
-      nextErrors.message = "Message must be at least 10 characters.";
-    } else if (cleanMessage.length > 3000) {
-      nextErrors.message = "Message cannot exceed 3000 characters.";
-    }
-
-    return nextErrors;
-  };
-
-  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (isSubmittingRef.current) return;
-
-    const clientErrors = validateClient();
-    if (Object.keys(clientErrors).length > 0) {
-      setErrors(clientErrors);
-      setStatusBanner({
-        type: "error",
-        text: "Please fix the highlighted fields before submitting.",
-      });
-      return;
-    }
-
-    if (!idempotencyKeyRef.current) {
-      idempotencyKeyRef.current = createInquiryKey();
-    }
-
-    isSubmittingRef.current = true;
-    setIsSubmitting(true);
-    setErrors({});
     setStatusBanner(null);
 
     try {
@@ -108,12 +56,12 @@ export default function ContactForm() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: name.trim(),
-          email: email.trim(),
-          phone: phone.trim(),
-          subject: subject.trim(),
-          message: message.trim(),
-          idempotencyKey: idempotencyKeyRef.current,
+          name: values.name.trim(),
+          email: values.email.trim(),
+          phone: values.phone.trim(),
+          subject: values.subject.trim(),
+          message: values.message.trim(),
+          idempotencyKey: activeKey,
         }),
       });
 
@@ -121,12 +69,19 @@ export default function ContactForm() {
         message?: string;
         inquiry?: { id: string };
         error?: string;
-        fieldErrors?: ContactFieldErrors;
+        fieldErrors?: Partial<Record<keyof ContactFormInput, string>>;
       } | null;
 
       if (!res.ok || !payload?.inquiry) {
         if (payload?.fieldErrors) {
-          setErrors(payload.fieldErrors);
+          for (const [key, msg] of Object.entries(payload.fieldErrors)) {
+            if (msg) {
+              setError(key as keyof ContactFormInput, {
+                type: "server",
+                message: msg,
+              });
+            }
+          }
         }
         setStatusBanner({
           type: "error",
@@ -134,7 +89,7 @@ export default function ContactForm() {
             payload?.error ??
             "Unable to submit your inquiry right now. Please try again.",
         });
-        idempotencyKeyRef.current = createInquiryKey();
+        setIdempotencyKey(createInquiryKey());
         return;
       }
 
@@ -143,20 +98,13 @@ export default function ContactForm() {
         type: "success",
         text: `Thank you! Your inquiry (Reference #${refCode}) has been saved. Our support team will review it shortly.`,
       });
-      setName("");
-      setEmail("");
-      setPhone("");
-      setSubject("");
-      setMessage("");
-      idempotencyKeyRef.current = createInquiryKey();
+      reset();
+      setIdempotencyKey(createInquiryKey());
     } catch {
       setStatusBanner({
         type: "error",
         text: "Network error while sending your inquiry. Please retry safely.",
       });
-    } finally {
-      isSubmittingRef.current = false;
-      setIsSubmitting(false);
     }
   };
 
@@ -188,7 +136,7 @@ export default function ContactForm() {
         </div>
       )}
 
-      <form onSubmit={handleSubmit} noValidate className="space-y-5">
+      <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-5">
         <div className="grid gap-5 sm:grid-cols-2">
           <div>
             <label
@@ -199,17 +147,12 @@ export default function ContactForm() {
             </label>
             <input
               id="contact-name"
-              name="name"
               type="text"
-              required
               maxLength={100}
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value);
-                setErrors((prev) => ({ ...prev, name: undefined }));
-              }}
               aria-invalid={Boolean(errors.name)}
+              aria-describedby={errors.name ? "contact-name-error" : undefined}
               placeholder="Enter your full name"
+              {...register("name")}
               className={`mt-2 w-full rounded-lg border bg-white px-4 py-3 text-sm text-[#18181B] outline-none transition placeholder:text-[#71717A] ${
                 errors.name
                   ? "border-red-400 focus:border-red-500"
@@ -217,8 +160,12 @@ export default function ContactForm() {
               }`}
             />
             {errors.name && (
-              <p className="mt-1.5 text-xs font-medium text-red-600">
-                {errors.name}
+              <p
+                id="contact-name-error"
+                role="alert"
+                className="mt-1.5 text-xs font-medium text-red-600"
+              >
+                {errors.name.message}
               </p>
             )}
           </div>
@@ -232,16 +179,11 @@ export default function ContactForm() {
             </label>
             <input
               id="contact-email"
-              name="email"
               type="email"
-              required
-              value={email}
-              onChange={(e) => {
-                setEmail(e.target.value);
-                setErrors((prev) => ({ ...prev, email: undefined }));
-              }}
               aria-invalid={Boolean(errors.email)}
+              aria-describedby={errors.email ? "contact-email-error" : undefined}
               placeholder="you@example.com"
+              {...register("email")}
               className={`mt-2 w-full rounded-lg border bg-white px-4 py-3 text-sm text-[#18181B] outline-none transition placeholder:text-[#71717A] ${
                 errors.email
                   ? "border-red-400 focus:border-red-500"
@@ -249,8 +191,12 @@ export default function ContactForm() {
               }`}
             />
             {errors.email && (
-              <p className="mt-1.5 text-xs font-medium text-red-600">
-                {errors.email}
+              <p
+                id="contact-email-error"
+                role="alert"
+                className="mt-1.5 text-xs font-medium text-red-600"
+              >
+                {errors.email.message}
               </p>
             )}
           </div>
@@ -269,16 +215,12 @@ export default function ContactForm() {
             </label>
             <input
               id="contact-phone"
-              name="phone"
               type="tel"
               maxLength={25}
-              value={phone}
-              onChange={(e) => {
-                setPhone(e.target.value);
-                setErrors((prev) => ({ ...prev, phone: undefined }));
-              }}
               aria-invalid={Boolean(errors.phone)}
+              aria-describedby={errors.phone ? "contact-phone-error" : undefined}
               placeholder="+91 98765 43210"
+              {...register("phone")}
               className={`mt-2 w-full rounded-lg border bg-white px-4 py-3 text-sm text-[#18181B] outline-none transition placeholder:text-[#71717A] ${
                 errors.phone
                   ? "border-red-400 focus:border-red-500"
@@ -286,8 +228,12 @@ export default function ContactForm() {
               }`}
             />
             {errors.phone && (
-              <p className="mt-1.5 text-xs font-medium text-red-600">
-                {errors.phone}
+              <p
+                id="contact-phone-error"
+                role="alert"
+                className="mt-1.5 text-xs font-medium text-red-600"
+              >
+                {errors.phone.message}
               </p>
             )}
           </div>
@@ -301,17 +247,14 @@ export default function ContactForm() {
             </label>
             <input
               id="contact-subject"
-              name="subject"
               type="text"
-              required
               maxLength={160}
-              value={subject}
-              onChange={(e) => {
-                setSubject(e.target.value);
-                setErrors((prev) => ({ ...prev, subject: undefined }));
-              }}
               aria-invalid={Boolean(errors.subject)}
+              aria-describedby={
+                errors.subject ? "contact-subject-error" : undefined
+              }
               placeholder="Order inquiry, product question, or feedback"
+              {...register("subject")}
               className={`mt-2 w-full rounded-lg border bg-white px-4 py-3 text-sm text-[#18181B] outline-none transition placeholder:text-[#71717A] ${
                 errors.subject
                   ? "border-red-400 focus:border-red-500"
@@ -319,8 +262,12 @@ export default function ContactForm() {
               }`}
             />
             {errors.subject && (
-              <p className="mt-1.5 text-xs font-medium text-red-600">
-                {errors.subject}
+              <p
+                id="contact-subject-error"
+                role="alert"
+                className="mt-1.5 text-xs font-medium text-red-600"
+              >
+                {errors.subject.message}
               </p>
             )}
           </div>
@@ -335,22 +282,19 @@ export default function ContactForm() {
               Message <span className="text-red-600">*</span>
             </label>
             <span className="text-xs text-[#71717A]">
-              {message.length}/3000
+              {messageValue.length}/3000
             </span>
           </div>
           <textarea
             id="contact-message"
-            name="message"
             rows={5}
-            required
             maxLength={3000}
-            value={message}
-            onChange={(e) => {
-              setMessage(e.target.value);
-              setErrors((prev) => ({ ...prev, message: undefined }));
-            }}
             aria-invalid={Boolean(errors.message)}
+            aria-describedby={
+              errors.message ? "contact-message-error" : undefined
+            }
             placeholder="How can we help you today?"
+            {...register("message")}
             className={`mt-2 w-full rounded-lg border bg-white px-4 py-3 text-sm text-[#18181B] outline-none transition placeholder:text-[#71717A] ${
               errors.message
                 ? "border-red-400 focus:border-red-500"
@@ -358,8 +302,12 @@ export default function ContactForm() {
             }`}
           />
           {errors.message && (
-            <p className="mt-1.5 text-xs font-medium text-red-600">
-              {errors.message}
+            <p
+              id="contact-message-error"
+              role="alert"
+              className="mt-1.5 text-xs font-medium text-red-600"
+            >
+              {errors.message.message}
             </p>
           )}
         </div>

@@ -1,111 +1,68 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-
-type RegisterErrors = {
-  name?: string;
-  email?: string;
-  password?: string;
-  confirmPassword?: string;
-  terms?: string;
-};
-
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const PASSWORD_POLICY = /^(?=.*[A-Za-z])(?=.*\d).{8,}$/;
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useForm } from "react-hook-form";
+import { registerSchema, type RegisterInput } from "@/lib/validation";
 
 export default function RegisterPage() {
   const router = useRouter();
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [acceptedTerms, setAcceptedTerms] = useState(false);
-
-  const [errors, setErrors] = useState<RegisterErrors>({});
   const [statusError, setStatusError] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const validateForm = (): RegisterErrors => {
-    const nextErrors: RegisterErrors = {};
-    const trimmedName = name.trim();
-    const trimmedEmail = email.trim().toLowerCase();
+  const {
+    register,
+    handleSubmit,
+    setError,
+    formState: { errors, isSubmitting },
+  } = useForm<RegisterInput>({
+    resolver: zodResolver(registerSchema),
+    defaultValues: {
+      name: "",
+      email: "",
+      password: "",
+      confirmPassword: "",
+      terms: false,
+    },
+  });
 
-    if (!trimmedName) {
-      nextErrors.name = "Full name is required.";
-    } else if (trimmedName.length < 2 || trimmedName.length > 80) {
-      nextErrors.name = "Full name must be between 2 and 80 characters.";
-    }
-
-    if (!trimmedEmail) {
-      nextErrors.email = "Email address is required.";
-    } else if (!EMAIL_PATTERN.test(trimmedEmail)) {
-      nextErrors.email = "Please enter a valid email address.";
-    }
-
-    if (!password) {
-      nextErrors.password = "Password is required.";
-    } else if (!PASSWORD_POLICY.test(password)) {
-      nextErrors.password =
-        "Password must be at least 8 characters with at least one letter and one number.";
-    }
-
-    if (!confirmPassword) {
-      nextErrors.confirmPassword = "Please confirm your password.";
-    } else if (password !== confirmPassword) {
-      nextErrors.confirmPassword = "Passwords do not match.";
-    }
-
-    if (!acceptedTerms) {
-      nextErrors.terms = "You must agree to the Terms & Conditions.";
-    }
-
-    return nextErrors;
-  };
-
-  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (isSubmitting) return;
-
+  const onSubmit = async (values: RegisterInput) => {
     setStatusError("");
     setSuccessMessage("");
-
-    const validationErrors = validateForm();
-    if (Object.keys(validationErrors).length > 0) {
-      setErrors(validationErrors);
-      setStatusError("Please fix the highlighted fields.");
-      return;
-    }
-
-    setErrors({});
-    setIsSubmitting(true);
 
     try {
       const response = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: name.trim(),
-          email: email.trim().toLowerCase(),
-          password,
-          confirmPassword,
+          name: values.name.trim(),
+          email: values.email.trim().toLowerCase(),
+          password: values.password,
+          confirmPassword: values.confirmPassword,
         }),
       });
 
       const data = (await response.json().catch(() => ({}))) as {
         error?: string;
         message?: string;
-        fieldErrors?: RegisterErrors;
+        fieldErrors?: Partial<Record<keyof RegisterInput, string>>;
       };
 
       if (!response.ok) {
         if (data.fieldErrors) {
-          setErrors(data.fieldErrors);
+          for (const [key, msg] of Object.entries(data.fieldErrors)) {
+            if (msg) {
+              setError(key as keyof RegisterInput, {
+                type: "server",
+                message: msg,
+              });
+            }
+          }
         }
         setStatusError(
           data.error ?? "Unable to create your account. Please try again."
@@ -117,8 +74,6 @@ export default function RegisterPage() {
       router.push("/login?registered=1");
     } catch {
       setStatusError("Network error while creating your account. Please retry.");
-    } finally {
-      setIsSubmitting(false);
     }
   };
 
@@ -214,7 +169,7 @@ export default function RegisterPage() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} noValidate className="mt-5 space-y-3.5">
+          <form onSubmit={handleSubmit(onSubmit)} noValidate className="mt-5 space-y-3.5">
             {/* Full Name */}
             <div>
               <label
@@ -226,17 +181,12 @@ export default function RegisterPage() {
 
               <input
                 id="name"
-                name="name"
                 type="text"
-                value={name}
-                onChange={(e) => {
-                  setName(e.target.value);
-                  setErrors((prev) => ({ ...prev, name: undefined }));
-                }}
                 placeholder="Enter your full name"
-                required
                 autoComplete="name"
                 aria-invalid={Boolean(errors.name)}
+                aria-describedby={errors.name ? "reg-name-error" : undefined}
+                {...register("name")}
                 className={`h-11 w-full rounded-xl border bg-[#F8F8F8] px-4 text-sm text-[#18181B] outline-none transition placeholder:text-[#71717A] focus:bg-white ${
                   errors.name
                     ? "border-red-400 focus:border-red-500"
@@ -244,8 +194,12 @@ export default function RegisterPage() {
                 }`}
               />
               {errors.name && (
-                <p className="mt-1 text-xs font-medium text-red-600">
-                  {errors.name}
+                <p
+                  id="reg-name-error"
+                  role="alert"
+                  className="mt-1 text-xs font-medium text-red-600"
+                >
+                  {errors.name.message}
                 </p>
               )}
             </div>
@@ -261,17 +215,12 @@ export default function RegisterPage() {
 
               <input
                 id="email"
-                name="email"
                 type="email"
-                value={email}
-                onChange={(e) => {
-                  setEmail(e.target.value);
-                  setErrors((prev) => ({ ...prev, email: undefined }));
-                }}
                 placeholder="you@example.com"
-                required
                 autoComplete="email"
                 aria-invalid={Boolean(errors.email)}
+                aria-describedby={errors.email ? "reg-email-error" : undefined}
+                {...register("email")}
                 className={`h-11 w-full rounded-xl border bg-[#F8F8F8] px-4 text-sm text-[#18181B] outline-none transition placeholder:text-[#71717A] focus:bg-white ${
                   errors.email
                     ? "border-red-400 focus:border-red-500"
@@ -279,8 +228,12 @@ export default function RegisterPage() {
                 }`}
               />
               {errors.email && (
-                <p className="mt-1 text-xs font-medium text-red-600">
-                  {errors.email}
+                <p
+                  id="reg-email-error"
+                  role="alert"
+                  className="mt-1 text-xs font-medium text-red-600"
+                >
+                  {errors.email.message}
                 </p>
               )}
             </div>
@@ -297,18 +250,14 @@ export default function RegisterPage() {
               <div className="relative">
                 <input
                   id="password"
-                  name="password"
                   type={showPassword ? "text" : "password"}
-                  value={password}
-                  onChange={(e) => {
-                    setPassword(e.target.value);
-                    setErrors((prev) => ({ ...prev, password: undefined }));
-                  }}
                   placeholder="Min 8 characters (letters & numbers)"
-                  required
-                  minLength={8}
                   autoComplete="new-password"
                   aria-invalid={Boolean(errors.password)}
+                  aria-describedby={
+                    errors.password ? "reg-password-error" : undefined
+                  }
+                  {...register("password")}
                   className={`h-11 w-full rounded-xl border bg-[#F8F8F8] px-4 pr-20 text-sm text-[#18181B] outline-none transition placeholder:text-[#71717A] focus:bg-white ${
                     errors.password
                       ? "border-red-400 focus:border-red-500"
@@ -325,8 +274,12 @@ export default function RegisterPage() {
                 </button>
               </div>
               {errors.password && (
-                <p className="mt-1 text-xs font-medium text-red-600">
-                  {errors.password}
+                <p
+                  id="reg-password-error"
+                  role="alert"
+                  className="mt-1 text-xs font-medium text-red-600"
+                >
+                  {errors.password.message}
                 </p>
               )}
             </div>
@@ -343,21 +296,14 @@ export default function RegisterPage() {
               <div className="relative">
                 <input
                   id="confirmPassword"
-                  name="confirmPassword"
                   type={showConfirmPassword ? "text" : "password"}
-                  value={confirmPassword}
-                  onChange={(e) => {
-                    setConfirmPassword(e.target.value);
-                    setErrors((prev) => ({
-                      ...prev,
-                      confirmPassword: undefined,
-                    }));
-                  }}
                   placeholder="Confirm your password"
-                  required
-                  minLength={8}
                   autoComplete="new-password"
                   aria-invalid={Boolean(errors.confirmPassword)}
+                  aria-describedby={
+                    errors.confirmPassword ? "reg-confirm-error" : undefined
+                  }
+                  {...register("confirmPassword")}
                   className={`h-11 w-full rounded-xl border bg-[#F8F8F8] px-4 pr-20 text-sm text-[#18181B] outline-none transition placeholder:text-[#71717A] focus:bg-white ${
                     errors.confirmPassword
                       ? "border-red-400 focus:border-red-500"
@@ -374,8 +320,12 @@ export default function RegisterPage() {
                 </button>
               </div>
               {errors.confirmPassword && (
-                <p className="mt-1 text-xs font-medium text-red-600">
-                  {errors.confirmPassword}
+                <p
+                  id="reg-confirm-error"
+                  role="alert"
+                  className="mt-1 text-xs font-medium text-red-600"
+                >
+                  {errors.confirmPassword.message}
                 </p>
               )}
             </div>
@@ -385,14 +335,10 @@ export default function RegisterPage() {
               <div className="flex items-start gap-3">
                 <input
                   id="terms"
-                  name="terms"
                   type="checkbox"
-                  checked={acceptedTerms}
-                  onChange={(e) => {
-                    setAcceptedTerms(e.target.checked);
-                    setErrors((prev) => ({ ...prev, terms: undefined }));
-                  }}
-                  required
+                  aria-invalid={Boolean(errors.terms)}
+                  aria-describedby={errors.terms ? "reg-terms-error" : undefined}
+                  {...register("terms")}
                   className="mt-1 h-4 w-4 accent-[#FBBF24]"
                 />
 
@@ -411,8 +357,12 @@ export default function RegisterPage() {
                 </label>
               </div>
               {errors.terms && (
-                <p className="mt-1 text-xs font-medium text-red-600">
-                  {errors.terms}
+                <p
+                  id="reg-terms-error"
+                  role="alert"
+                  className="mt-1 text-xs font-medium text-red-600"
+                >
+                  {errors.terms.message}
                 </p>
               )}
             </div>

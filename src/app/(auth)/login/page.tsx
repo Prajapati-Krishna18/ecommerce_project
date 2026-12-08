@@ -2,19 +2,22 @@
 
 import {
   Suspense,
+  startTransition,
   useActionState,
   useEffect,
   useState,
-  type FormEvent,
 } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useForm } from "react-hook-form";
 import {
   loginWithCredentialsAction,
   loginWithGoogleAction,
   type GoogleLoginState,
   type LoginActionState,
 } from "@/actions/auth.action";
+import { loginSchema, type LoginInput } from "@/lib/validation";
 
 const slides = [
   {
@@ -53,7 +56,6 @@ const slides = [
 
 const initialLoginState: LoginActionState = {};
 const initialGoogleState: GoogleLoginState = {};
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const AUTH_ERROR_MESSAGES: Record<string, string> = {
   AccountInactive:
@@ -75,10 +77,6 @@ function LoginContent() {
 
   const [showPassword, setShowPassword] = useState(false);
   const [activeSlide, setActiveSlide] = useState(0);
-  const [clientErrors, setClientErrors] = useState<{
-    email?: string;
-    password?: string;
-  }>({});
 
   const [loginState, loginFormAction, isLoginPending] = useActionState(
     loginWithCredentialsAction,
@@ -90,6 +88,19 @@ function LoginContent() {
     initialGoogleState
   );
 
+  const {
+    register,
+    handleSubmit,
+    formState: { errors },
+  } = useForm<LoginInput>({
+    resolver: zodResolver(loginSchema),
+    defaultValues: {
+      email: "",
+      password: "",
+      callbackUrl,
+    },
+  });
+
   useEffect(() => {
     const interval = setInterval(() => {
       setActiveSlide((current) => (current + 1) % slides.length);
@@ -99,8 +110,8 @@ function LoginContent() {
   }, []);
 
   const fieldErrors = {
-    email: clientErrors.email ?? loginState.fieldErrors?.email,
-    password: clientErrors.password ?? loginState.fieldErrors?.password,
+    email: errors.email?.message ?? loginState.fieldErrors?.email,
+    password: errors.password?.message ?? loginState.fieldErrors?.password,
   };
 
   const bannerError =
@@ -108,29 +119,14 @@ function LoginContent() {
     googleState.error ??
     (urlError ? AUTH_ERROR_MESSAGES[urlError] ?? "Authentication failed. Please try again." : "");
 
-  const handleClientSubmit = (e: FormEvent<HTMLFormElement>) => {
-    const formData = new FormData(e.currentTarget);
-    const email = String(formData.get("email") ?? "").trim();
-    const password = String(formData.get("password") ?? "");
-
-    const nextErrors: { email?: string; password?: string } = {};
-    if (!email) {
-      nextErrors.email = "Email address is required.";
-    } else if (!EMAIL_PATTERN.test(email)) {
-      nextErrors.email = "Please enter a valid email address.";
-    }
-
-    if (!password) {
-      nextErrors.password = "Password is required.";
-    }
-
-    if (Object.keys(nextErrors).length > 0) {
-      e.preventDefault();
-      setClientErrors(nextErrors);
-      return;
-    }
-
-    setClientErrors({});
+  const onSubmitCredentials = (values: LoginInput) => {
+    const fd = new FormData();
+    fd.set("email", values.email.trim());
+    fd.set("password", values.password);
+    fd.set("callbackUrl", callbackUrl);
+    startTransition(() => {
+      loginFormAction(fd);
+    });
   };
 
   return (
@@ -248,13 +244,10 @@ function LoginContent() {
           )}
 
           <form
-            action={loginFormAction}
-            onSubmit={handleClientSubmit}
+            onSubmit={handleSubmit(onSubmitCredentials)}
             noValidate
             className="mt-6 space-y-5"
           >
-            <input type="hidden" name="callbackUrl" value={callbackUrl} />
-
             <div>
               <label
                 htmlFor="email"
@@ -265,15 +258,12 @@ function LoginContent() {
 
               <input
                 id="email"
-                name="email"
                 type="email"
                 placeholder="you@example.com"
-                required
                 autoComplete="email"
-                onChange={() =>
-                  setClientErrors((prev) => ({ ...prev, email: undefined }))
-                }
                 aria-invalid={Boolean(fieldErrors.email)}
+                aria-describedby={fieldErrors.email ? "login-email-error" : undefined}
+                {...register("email")}
                 className={`h-11 w-full rounded-xl border bg-[#F8F8F8] px-4 text-sm text-[#18181B] outline-none transition placeholder:text-[#71717A] focus:bg-white ${
                   fieldErrors.email
                     ? "border-red-400 focus:border-red-500"
@@ -281,7 +271,11 @@ function LoginContent() {
                 }`}
               />
               {fieldErrors.email && (
-                <p className="mt-1.5 text-xs font-medium text-red-600">
+                <p
+                  id="login-email-error"
+                  role="alert"
+                  className="mt-1.5 text-xs font-medium text-red-600"
+                >
                   {fieldErrors.email}
                 </p>
               )}
@@ -307,15 +301,14 @@ function LoginContent() {
               <div className="relative">
                 <input
                   id="password"
-                  name="password"
                   type={showPassword ? "text" : "password"}
                   placeholder="Enter your password"
-                  required
                   autoComplete="current-password"
-                  onChange={() =>
-                    setClientErrors((prev) => ({ ...prev, password: undefined }))
-                  }
                   aria-invalid={Boolean(fieldErrors.password)}
+                  aria-describedby={
+                    fieldErrors.password ? "login-password-error" : undefined
+                  }
+                  {...register("password")}
                   className={`h-11 w-full rounded-xl border bg-[#F8F8F8] px-4 pr-20 text-sm text-[#18181B] outline-none transition placeholder:text-[#71717A] focus:bg-white ${
                     fieldErrors.password
                       ? "border-red-400 focus:border-red-500"
@@ -333,7 +326,11 @@ function LoginContent() {
               </div>
 
               {fieldErrors.password && (
-                <p className="mt-1.5 text-xs font-medium text-red-600">
+                <p
+                  id="login-password-error"
+                  role="alert"
+                  className="mt-1.5 text-xs font-medium text-red-600"
+                >
                   {fieldErrors.password}
                 </p>
               )}

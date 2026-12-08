@@ -1,20 +1,17 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import Link from "next/link";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useForm, useWatch } from "react-hook-form";
 import type {
   RatingSummaryDTO,
   ReviewDTO,
   ReviewEligibilityDTO,
 } from "@/lib/reviews-types";
+import { reviewSchema, type ReviewFormInput } from "@/lib/validation";
 
 type SortOption = "recent" | "highest" | "lowest";
-
-type FormErrors = {
-  rating?: string;
-  title?: string;
-  comment?: string;
-};
 
 type ProductReviewsProps = {
   productId: string;
@@ -42,17 +39,31 @@ export default function ProductReviews({
 
   const [showForm, setShowForm] = useState(false);
   const [editingReviewId, setEditingReviewId] = useState<string | null>(null);
-  const [rating, setRating] = useState(5);
   const [hoverRating, setHoverRating] = useState(0);
-  const [title, setTitle] = useState("");
-  const [comment, setComment] = useState("");
-  const [errors, setErrors] = useState<FormErrors>({});
-  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState("");
   const [errorBanner, setErrorBanner] = useState("");
+
+  const {
+    register,
+    handleSubmit,
+    reset,
+    setValue,
+    control,
+    setError,
+    formState: { errors, isSubmitting },
+  } = useForm<ReviewFormInput>({
+    resolver: zodResolver(reviewSchema),
+    defaultValues: {
+      rating: 5,
+      title: "",
+      comment: "",
+    },
+  });
+
+  const rating = useWatch({ control, name: "rating" });
 
   const applySummaryUpdate = (nextSummary: RatingSummaryDTO) => {
     setSummary(nextSummary);
@@ -98,50 +109,25 @@ export default function ProductReviews({
 
   const openCreateForm = () => {
     setEditingReviewId(null);
-    setRating(5);
     setHoverRating(0);
-    setTitle("");
-    setComment("");
-    setErrors({});
+    reset({ rating: 5, title: "", comment: "" });
     setErrorBanner("");
     setShowForm(true);
   };
 
   const openEditForm = (review: ReviewDTO) => {
     setEditingReviewId(review.id);
-    setRating(review.rating);
     setHoverRating(0);
-    setTitle(review.title);
-    setComment(review.comment);
-    setErrors({});
+    reset({
+      rating: review.rating,
+      title: review.title,
+      comment: review.comment,
+    });
     setErrorBanner("");
     setShowForm(true);
   };
 
-  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (isSubmitting) return;
-
-    const nextErrors: FormErrors = {};
-    const cleanTitle = title.trim();
-    const cleanComment = comment.trim();
-
-    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
-      nextErrors.rating = "Please select a rating between 1 and 5 stars.";
-    }
-    if (!cleanTitle || cleanTitle.length < 3) {
-      nextErrors.title = "Review title must be at least 3 characters.";
-    }
-    if (!cleanComment || cleanComment.length < 10) {
-      nextErrors.comment = "Review description must be at least 10 characters.";
-    }
-
-    if (Object.keys(nextErrors).length > 0) {
-      setErrors(nextErrors);
-      return;
-    }
-
-    setIsSubmitting(true);
+  const onSubmit = async (values: ReviewFormInput) => {
     setErrorBanner("");
     setFeedback("");
 
@@ -155,9 +141,9 @@ export default function ProductReviews({
         method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          rating,
-          title: cleanTitle,
-          comment: cleanComment,
+          rating: values.rating,
+          title: values.title.trim(),
+          comment: values.comment.trim(),
         }),
       });
 
@@ -165,12 +151,19 @@ export default function ProductReviews({
         review?: ReviewDTO;
         ratingSummary?: RatingSummaryDTO;
         error?: string;
-        fieldErrors?: FormErrors;
+        fieldErrors?: Partial<Record<keyof ReviewFormInput, string>>;
       } | null;
 
       if (!res.ok || !payload?.review) {
         if (payload?.fieldErrors) {
-          setErrors(payload.fieldErrors);
+          for (const [key, msg] of Object.entries(payload.fieldErrors)) {
+            if (msg) {
+              setError(key as keyof ReviewFormInput, {
+                type: "server",
+                message: msg,
+              });
+            }
+          }
         }
         setErrorBanner(
           payload?.error ?? "Unable to save your review right now."
@@ -180,7 +173,7 @@ export default function ProductReviews({
 
       setShowForm(false);
       setEditingReviewId(null);
-      setErrors({});
+      reset({ rating: 5, title: "", comment: "" });
       setFeedback(
         editingReviewId
           ? `Your review for ${productName} has been updated.`
@@ -193,8 +186,6 @@ export default function ProductReviews({
       await refreshReviews(sortBy);
     } catch {
       setErrorBanner("Network error while saving your review.");
-    } finally {
-      setIsSubmitting(false);
     }
   };
 
@@ -433,7 +424,7 @@ export default function ProductReviews({
         <div className="min-w-0 space-y-6">
           {showForm && (
             <form
-              onSubmit={handleSubmit}
+              onSubmit={handleSubmit(onSubmit)}
               noValidate
               className="rounded-2xl border border-[#E4E4E7] bg-[#F8F8F8] p-6"
             >
@@ -449,10 +440,18 @@ export default function ProductReviews({
 
               {/* Star Rating Picker */}
               <div className="mt-5">
-                <span className="block text-xs font-semibold text-[#18181B]">
+                <span
+                  id="review-rating-label"
+                  className="block text-xs font-semibold text-[#18181B]"
+                >
                   Your Rating <span className="text-red-600">*</span>
                 </span>
                 <div
+                  role="radiogroup"
+                  aria-labelledby="review-rating-label"
+                  aria-describedby={
+                    errors.rating ? "review-rating-error" : undefined
+                  }
                   className="mt-2 flex items-center gap-1.5"
                   onMouseLeave={() => setHoverRating(0)}
                 >
@@ -460,10 +459,11 @@ export default function ProductReviews({
                     <button
                       key={star}
                       type="button"
-                      onClick={() => {
-                        setRating(star);
-                        setErrors((prev) => ({ ...prev, rating: undefined }));
-                      }}
+                      role="radio"
+                      aria-checked={rating === star}
+                      onClick={() =>
+                        setValue("rating", star, { shouldValidate: true })
+                      }
                       onMouseEnter={() => setHoverRating(star)}
                       aria-label={`Rate ${star} out of 5 stars`}
                       className={`rounded-md border px-2.5 py-1.5 text-lg leading-none transition ${
@@ -480,8 +480,12 @@ export default function ProductReviews({
                   </span>
                 </div>
                 {errors.rating && (
-                  <p className="mt-1.5 text-xs font-medium text-red-600">
-                    {errors.rating}
+                  <p
+                    id="review-rating-error"
+                    role="alert"
+                    className="mt-1.5 text-xs font-medium text-red-600"
+                  >
+                    {errors.rating.message}
                   </p>
                 )}
               </div>
@@ -497,13 +501,12 @@ export default function ProductReviews({
                   id="review-title"
                   type="text"
                   maxLength={120}
-                  value={title}
-                  onChange={(e) => {
-                    setTitle(e.target.value);
-                    setErrors((prev) => ({ ...prev, title: undefined }));
-                  }}
                   placeholder="Summarize your experience"
                   aria-invalid={Boolean(errors.title)}
+                  aria-describedby={
+                    errors.title ? "review-title-error" : undefined
+                  }
+                  {...register("title")}
                   className={`mt-1.5 w-full rounded-lg border bg-white px-4 py-2.5 text-sm text-[#18181B] outline-none placeholder:text-[#71717A] ${
                     errors.title
                       ? "border-red-400 focus:border-red-500"
@@ -511,8 +514,12 @@ export default function ProductReviews({
                   }`}
                 />
                 {errors.title && (
-                  <p className="mt-1 text-xs font-medium text-red-600">
-                    {errors.title}
+                  <p
+                    id="review-title-error"
+                    role="alert"
+                    className="mt-1 text-xs font-medium text-red-600"
+                  >
+                    {errors.title.message}
                   </p>
                 )}
               </div>
@@ -528,13 +535,12 @@ export default function ProductReviews({
                   id="review-comment"
                   rows={3}
                   maxLength={2000}
-                  value={comment}
-                  onChange={(e) => {
-                    setComment(e.target.value);
-                    setErrors((prev) => ({ ...prev, comment: undefined }));
-                  }}
                   placeholder="Share details on build quality, fit, or everyday performance"
                   aria-invalid={Boolean(errors.comment)}
+                  aria-describedby={
+                    errors.comment ? "review-comment-error" : undefined
+                  }
+                  {...register("comment")}
                   className={`mt-1.5 w-full rounded-lg border bg-white px-4 py-2.5 text-sm text-[#18181B] outline-none placeholder:text-[#71717A] ${
                     errors.comment
                       ? "border-red-400 focus:border-red-500"
@@ -542,8 +548,12 @@ export default function ProductReviews({
                   }`}
                 />
                 {errors.comment && (
-                  <p className="mt-1 text-xs font-medium text-red-600">
-                    {errors.comment}
+                  <p
+                    id="review-comment-error"
+                    role="alert"
+                    className="mt-1 text-xs font-medium text-red-600"
+                  >
+                    {errors.comment.message}
                   </p>
                 )}
               </div>
@@ -566,9 +576,9 @@ export default function ProductReviews({
                   onClick={() => {
                     setShowForm(false);
                     setEditingReviewId(null);
-                    setErrors({});
+                    reset();
                   }}
-                  className="rounded-lg border border-[#E4E4E7] bg-white px-5 py-2.5 text-sm font-medium text-[#18181B] transition hover:border-[#FBBF24]"
+                  className="rounded-lg border border-[#E4E4E7] bg-white px-5 py-2.5 text-sm font-medium text-[#18181B] transition hover:border-[#FBBF24] disabled:opacity-50"
                 >
                   Cancel
                 </button>
