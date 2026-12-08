@@ -132,6 +132,8 @@ const ProductSchema = new Schema<IProduct>(
   }
 );
 
+ProductSchema.index({ isActive: 1, featured: -1, createdAt: -1 });
+ProductSchema.index({ isActive: 1, price: 1 });
 ProductSchema.index({ category: 1, subCategory: 1, isActive: 1 });
 ProductSchema.index({ brand: 1, price: 1 });
 ProductSchema.index({ featured: 1, createdAt: -1 });
