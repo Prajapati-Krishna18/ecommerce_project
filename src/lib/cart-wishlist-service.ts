@@ -50,6 +50,8 @@ function buildCartKey(productId: string, variant: string): string {
   return `${productId}::${variant.trim() || "Standard"}`;
 }
 
+export const MAX_DISTINCT_CART_ITEMS = 50;
+
 export async function loadServerCart(
   userId: string
 ): Promise<ServerCartResponse> {
@@ -82,6 +84,7 @@ export async function loadServerCart(
   }
 
   const mergedMap = new Map<string, CartItem>();
+  const allocatedByProduct = new Map<string, number>();
   const warnings: string[] = [];
   let needsDbCleanup = false;
 
@@ -97,18 +100,35 @@ export async function loadServerCart(
       continue;
     }
 
+    const remainingForProduct = Math.max(
+      0,
+      dbProduct.stock - (allocatedByProduct.get(pid) ?? 0)
+    );
+    if (remainingForProduct < 1) {
+      needsDbCleanup = true;
+      warnings.push(
+        `Adjusted ${dbProduct.name} quantity to available stock (${dbProduct.stock}).`
+      );
+      continue;
+    }
+
     const variantLabel = formatVariantObject(entry.selectedVariant);
     const key = buildCartKey(pid, variantLabel);
     const existing = mergedMap.get(key);
-    const desiredQty = (existing?.quantity ?? 0) + entry.quantity;
-    const clampedQty = Math.min(Math.max(1, desiredQty), dbProduct.stock);
+    const desiredAddition = Math.max(1, Math.floor(entry.quantity));
+    const cappedAddition = Math.min(desiredAddition, remainingForProduct);
 
-    if (desiredQty > dbProduct.stock) {
+    if (desiredAddition > remainingForProduct) {
       needsDbCleanup = true;
       warnings.push(
         `Adjusted ${dbProduct.name} quantity to available stock (${dbProduct.stock}).`
       );
     }
+
+    allocatedByProduct.set(
+      pid,
+      (allocatedByProduct.get(pid) ?? 0) + cappedAddition
+    );
 
     mergedMap.set(key, {
       productId: pid,
@@ -116,7 +136,7 @@ export async function loadServerCart(
       price: dbProduct.price,
       image: dbProduct.images[0] ?? "",
       variant: variantLabel,
-      quantity: clampedQty,
+      quantity: (existing?.quantity ?? 0) + cappedAddition,
       stock: dbProduct.stock,
     });
   }
@@ -159,6 +179,7 @@ export async function mergeGuestCartWithUserCart(
 
   const existingServer = await loadServerCart(userId);
   const mergedMap = new Map<string, { productId: string; variant: string; quantity: number }>();
+  const allocatedByProduct = new Map<string, number>();
 
   for (const item of existingServer.items) {
     const key = buildCartKey(item.productId, item.variant);
@@ -167,6 +188,10 @@ export async function mergeGuestCartWithUserCart(
       variant: item.variant,
       quantity: item.quantity,
     });
+    allocatedByProduct.set(
+      item.productId,
+      (allocatedByProduct.get(item.productId) ?? 0) + item.quantity
+    );
   }
 
   const validIncomingIds = Array.from(
@@ -200,15 +225,30 @@ export async function mergeGuestCartWithUserCart(
     const qty = Number.isInteger(incoming.quantity) ? incoming.quantity : 1;
     if (qty < 1) continue;
 
+    const remainingStock = Math.max(
+      0,
+      stock - (allocatedByProduct.get(incoming.productId) ?? 0)
+    );
+    if (remainingStock < 1) continue;
+
     const variant = incoming.variant?.trim() || "Standard";
     const key = buildCartKey(incoming.productId, variant);
     const existing = mergedMap.get(key);
-    const combinedQty = Math.min((existing?.quantity ?? 0) + qty, stock);
+
+    if (!existing && mergedMap.size >= MAX_DISTINCT_CART_ITEMS) {
+      continue;
+    }
+
+    const addQty = Math.min(qty, remainingStock);
+    allocatedByProduct.set(
+      incoming.productId,
+      (allocatedByProduct.get(incoming.productId) ?? 0) + addQty
+    );
 
     mergedMap.set(key, {
       productId: incoming.productId,
       variant,
-      quantity: combinedQty,
+      quantity: (existing?.quantity ?? 0) + addQty,
     });
   }
 

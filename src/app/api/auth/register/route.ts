@@ -7,10 +7,8 @@ import {
   getClientIpFromHeaders,
   rateLimitExceededResponse,
 } from "@/lib/rate-limit";
+import { registerApiSchema, zodFieldErrors } from "@/lib/validation";
 import User from "@/models/User";
-
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const PASSWORD_POLICY = /^(?=.*[A-Za-z])(?=.*\d).{8,}$/;
 
 export async function POST(request: Request) {
   try {
@@ -41,47 +39,27 @@ export async function POST(request: Request) {
       );
     }
 
-    const name = typeof body.name === "string" ? body.name.trim() : "";
-    const email =
-      typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
-    const password = typeof body.password === "string" ? body.password : "";
-    const confirmPassword =
-      typeof body.confirmPassword === "string" ? body.confirmPassword : undefined;
+    const parsed = registerApiSchema.safeParse({
+      name: typeof body.name === "string" ? body.name : "",
+      email: typeof body.email === "string" ? body.email : "",
+      password: typeof body.password === "string" ? body.password : "",
+      confirmPassword:
+        typeof body.confirmPassword === "string"
+          ? body.confirmPassword
+          : undefined,
+    });
 
-    const fieldErrors: Record<string, string> = {};
-
-    if (!name) {
-      fieldErrors.name = "Full name is required.";
-    } else if (name.length < 2 || name.length > 80) {
-      fieldErrors.name = "Full name must be between 2 and 80 characters.";
-    }
-
-    if (!email) {
-      fieldErrors.email = "Email address is required.";
-    } else if (!EMAIL_PATTERN.test(email)) {
-      fieldErrors.email = "Please enter a valid email address.";
-    }
-
-    if (!password) {
-      fieldErrors.password = "Password is required.";
-    } else if (!PASSWORD_POLICY.test(password)) {
-      fieldErrors.password =
-        "Password must be at least 8 characters and include at least one letter and one number.";
-    }
-
-    if (confirmPassword !== undefined && password !== confirmPassword) {
-      fieldErrors.confirmPassword = "Passwords do not match.";
-    }
-
-    if (Object.keys(fieldErrors).length > 0) {
+    if (!parsed.success) {
       return NextResponse.json(
         {
           error: "Please fix the highlighted fields.",
-          fieldErrors,
+          fieldErrors: zodFieldErrors(parsed.error),
         },
         { status: 400 }
       );
     }
+
+    const { name, email, password } = parsed.data;
 
     await connectDB();
 
@@ -127,6 +105,22 @@ export async function POST(request: Request) {
       { status: 201 }
     );
   } catch (error) {
+    if (
+      error &&
+      typeof error === "object" &&
+      (error as { code?: number }).code === 11000
+    ) {
+      return NextResponse.json(
+        {
+          error: "An account with this email already exists.",
+          fieldErrors: {
+            email: "An account with this email already exists.",
+          },
+        },
+        { status: 409 }
+      );
+    }
+
     console.error("Registration error:", error);
     return NextResponse.json(
       { error: "Unable to create account right now. Please try again." },

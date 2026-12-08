@@ -5,6 +5,7 @@ import { AuthError } from "next-auth";
 import { signIn, signOut } from "@/auth";
 import { isGoogleAuthConfigured } from "@/lib/auth-helpers";
 import { checkRateLimit, getClientIpFromHeaders } from "@/lib/rate-limit";
+import { loginSchema, zodFieldErrors } from "@/lib/validation";
 
 export type LoginActionState = {
   error?: string;
@@ -17,8 +18,6 @@ export type LoginActionState = {
 export type GoogleLoginState = {
   error?: string;
 };
-
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function sanitizeRedirectPath(rawPath: unknown, fallback = "/account"): string {
   if (typeof rawPath !== "string") return fallback;
@@ -38,14 +37,14 @@ export async function loginWithCredentialsAction(
   _prevState: LoginActionState,
   formData: FormData
 ): Promise<LoginActionState> {
-  const email = String(formData.get("email") ?? "").trim().toLowerCase();
-  const password = String(formData.get("password") ?? "");
+  const rawEmail = String(formData.get("email") ?? "").trim().toLowerCase();
+  const rawPassword = String(formData.get("password") ?? "");
   const redirectTo = sanitizeRedirectPath(formData.get("callbackUrl"), "/account");
 
   const reqHeaders = await headers();
   const clientIp = getClientIpFromHeaders(reqHeaders);
   const rate = checkRateLimit({
-    key: `login:${clientIp}:${email || "anon"}`,
+    key: `login:${clientIp}:${rawEmail || "anon"}`,
     limit: 15,
     windowMs: 15 * 60 * 1000,
   });
@@ -56,24 +55,21 @@ export async function loginWithCredentialsAction(
     };
   }
 
-  const fieldErrors: NonNullable<LoginActionState["fieldErrors"]> = {};
+  const parsed = loginSchema.safeParse({
+    email: rawEmail,
+    password: rawPassword,
+    callbackUrl: String(formData.get("callbackUrl") ?? ""),
+  });
 
-  if (!email) {
-    fieldErrors.email = "Email address is required.";
-  } else if (!EMAIL_PATTERN.test(email)) {
-    fieldErrors.email = "Please enter a valid email address.";
-  }
-
-  if (!password) {
-    fieldErrors.password = "Password is required.";
-  }
-
-  if (Object.keys(fieldErrors).length > 0) {
+  if (!parsed.success) {
     return {
       error: "Please fix the highlighted fields.",
-      fieldErrors,
+      fieldErrors: zodFieldErrors(parsed.error),
     };
   }
+
+  const email = parsed.data.email.toLowerCase();
+  const password = parsed.data.password;
 
   try {
     await signIn("credentials", {

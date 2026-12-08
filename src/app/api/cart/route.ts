@@ -56,16 +56,17 @@ export async function POST(request: Request) {
         .filter((entry): entry is Record<string, unknown> =>
           Boolean(entry && typeof entry === "object")
         )
-        .map((entry) => ({
-          productId:
-            typeof entry.productId === "string" ? entry.productId.trim() : "",
-          quantity:
-            typeof entry.quantity === "number"
-              ? Math.floor(entry.quantity)
-              : Number(entry.quantity) || 1,
-          variant:
-            typeof entry.variant === "string" ? entry.variant.trim() : "Standard",
-        }));
+        .map((entry) => {
+          const parsedQty = Math.floor(Number(entry.quantity));
+          return {
+            productId:
+              typeof entry.productId === "string" ? entry.productId.trim() : "",
+            quantity: Number.isFinite(parsedQty) ? parsedQty : 0,
+            variant:
+              typeof entry.variant === "string" ? entry.variant.trim() : "Standard",
+          };
+        })
+        .filter((entry) => entry.quantity >= 1);
 
       const merged = await mergeGuestCartWithUserCart(
         authResult.user.id,
@@ -149,30 +150,27 @@ export async function POST(request: Request) {
           entry.product.toString() === productId &&
           formatVariantObject(entry.selectedVariant) === variant
       );
+      const totalExistingForProduct = existingCart.products.reduce(
+        (sum, entry) =>
+          entry.product.toString() === productId ? sum + entry.quantity : sum,
+        0
+      );
+
+      if (totalExistingForProduct + quantity > product.stock) {
+        return NextResponse.json(
+          {
+            error: `Only ${product.stock} unit(s) of ${product.name} are available.`,
+          },
+          { status: 400 }
+        );
+      }
 
       if (targetIndex > -1) {
-        const nextQty = existingCart.products[targetIndex].quantity + quantity;
-        if (nextQty > product.stock) {
-          return NextResponse.json(
-            {
-              error: `Cannot add more than ${product.stock} unit(s) of ${product.name}.`,
-            },
-            { status: 400 }
-          );
-        }
-        existingCart.products[targetIndex].quantity = nextQty;
+        existingCart.products[targetIndex].quantity += quantity;
       } else {
         if (existingCart.products.length >= 50) {
           return NextResponse.json(
             { error: "Maximum of 50 distinct items allowed in cart." },
-            { status: 400 }
-          );
-        }
-        if (quantity > product.stock) {
-          return NextResponse.json(
-            {
-              error: `Only ${product.stock} unit(s) of ${product.name} are available.`,
-            },
             { status: 400 }
           );
         }
@@ -268,6 +266,25 @@ export async function PATCH(request: Request) {
       return NextResponse.json(
         { error: "Cart item not found." },
         { status: 404 }
+      );
+    }
+
+    const otherVariantsQty = cartDoc.products.reduce((sum, entry) => {
+      if (
+        entry.product.toString() === productId &&
+        formatVariantObject(entry.selectedVariant) !== variant
+      ) {
+        return sum + entry.quantity;
+      }
+      return sum;
+    }, 0);
+
+    if (otherVariantsQty + quantity > product.stock) {
+      return NextResponse.json(
+        {
+          error: `Only ${product.stock} unit(s) of ${product.name} are in stock across all variants.`,
+        },
+        { status: 400 }
       );
     }
 

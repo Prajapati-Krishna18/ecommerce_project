@@ -1,3 +1,4 @@
+import { revalidatePath, revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
 import { getCurrentUser, requireApiAdmin } from "@/lib/auth-helpers";
 import { validateImageUrls } from "@/lib/image-utils";
@@ -209,6 +210,13 @@ export async function POST(request: Request) {
     const dto = serializeProduct(
       created.toObject() as IProduct & { _id: mongoose.Types.ObjectId }
     );
+
+    revalidatePath("/");
+    revalidateTag("featured-products", { expire: 0 });
+    revalidatePath("/products");
+    revalidatePath("/categories");
+    revalidatePath("/admin");
+    revalidatePath("/admin/products");
 
     return NextResponse.json(
       {

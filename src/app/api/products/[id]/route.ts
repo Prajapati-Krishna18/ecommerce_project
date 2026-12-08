@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
+import { revalidatePath, revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
-import { requireApiAdmin } from "@/lib/auth-helpers";
+import { getCurrentUser, requireApiAdmin } from "@/lib/auth-helpers";
 import { validateImageUrls } from "@/lib/image-utils";
 import { connectDB } from "@/lib/mongodb";
 import { resolveCategoryName, serializeProduct } from "@/lib/products-service";
@@ -29,6 +30,16 @@ export async function GET(_request: Request, { params }: RouteContext) {
         { error: "Product not found." },
         { status: 404 }
       );
+    }
+
+    if (!doc.isActive) {
+      const currentUser = await getCurrentUser();
+      if (currentUser?.role !== "ADMIN") {
+        return NextResponse.json(
+          { error: "Product not found." },
+          { status: 404 }
+        );
+      }
     }
 
     return NextResponse.json(
@@ -286,6 +297,14 @@ export async function PATCH(request: Request, { params }: RouteContext) {
       );
     }
 
+    revalidatePath("/");
+    revalidateTag("featured-products", { expire: 0 });
+    revalidatePath("/products");
+    revalidatePath(`/products/${id}`);
+    revalidatePath("/categories");
+    revalidatePath("/admin");
+    revalidatePath("/admin/products");
+
     return NextResponse.json(
       {
         message: "Product updated successfully.",
@@ -328,6 +347,14 @@ export async function DELETE(_request: Request, { params }: RouteContext) {
         { status: 404 }
       );
     }
+
+    revalidatePath("/");
+    revalidateTag("featured-products", { expire: 0 });
+    revalidatePath("/products");
+    revalidatePath(`/products/${id}`);
+    revalidatePath("/categories");
+    revalidatePath("/admin");
+    revalidatePath("/admin/products");
 
     return NextResponse.json(
       {

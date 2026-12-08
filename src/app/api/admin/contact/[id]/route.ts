@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { NextResponse } from "next/server";
 import { requireApiAdmin } from "@/lib/auth-helpers";
 import {
@@ -18,6 +19,13 @@ export async function GET(_request: Request, { params }: RouteContext) {
     }
 
     const { id } = await params;
+    if (!mongoose.isValidObjectId(id)) {
+      return NextResponse.json(
+        { error: "Invalid inquiry ID." },
+        { status: 400 }
+      );
+    }
+
     const inquiry = await getAdminContactInquiryById(id);
 
     if (!inquiry) {

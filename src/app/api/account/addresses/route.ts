@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth-helpers";
 import { connectDB } from "@/lib/mongodb";
@@ -147,9 +148,9 @@ export async function PATCH(request: Request) {
     const addressId =
       typeof body?.addressId === "string" ? body.addressId.trim() : "";
 
-    if (!addressId) {
+    if (!addressId || !mongoose.isValidObjectId(addressId)) {
       return NextResponse.json(
-        { error: "Address ID is required." },
+        { error: "Valid Address ID is required." },
         { status: 400 }
       );
     }
@@ -201,9 +202,9 @@ export async function DELETE(request: Request) {
     const { searchParams } = new URL(request.url);
     const addressId = searchParams.get("id")?.trim() ?? "";
 
-    if (!addressId) {
+    if (!addressId || !mongoose.isValidObjectId(addressId)) {
       return NextResponse.json(
-        { error: "Address ID is required." },
+        { error: "Valid Address ID is required." },
         { status: 400 }
       );
     }

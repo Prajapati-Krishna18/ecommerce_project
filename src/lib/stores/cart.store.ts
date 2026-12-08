@@ -54,6 +54,23 @@ function normalizeVariant(variant?: string): string {
   return variant?.trim() || "Standard";
 }
 
+function getAllocatedProductQty(
+  items: CartItem[],
+  productId: string,
+  excludeVariant?: string
+): number {
+  return items.reduce((sum, item) => {
+    if (item.productId !== productId) return sum;
+    if (
+      excludeVariant !== undefined &&
+      normalizeVariant(item.variant) === normalizeVariant(excludeVariant)
+    ) {
+      return sum;
+    }
+    return sum + item.quantity;
+  }, 0);
+}
+
 async function applyServerCartResponse(
   res: Response,
   set: (partial: Partial<CartState>) => void
@@ -99,12 +116,25 @@ export const useCartStore = create<CartState>()(
             item.productId === newItem.productId &&
             normalizeVariant(item.variant) === variant
         );
+        const otherVariantsQty = getAllocatedProductQty(
+          currentItems,
+          newItem.productId,
+          variant
+        );
+        const maxForVariant = Math.max(0, newItem.stock - otherVariantsQty);
+        const currentVariantQty = existingItem?.quantity ?? 0;
 
-        if (existingItem && existingItem.quantity >= newItem.stock) {
+        if (currentVariantQty >= maxForVariant) {
           const msg = `Maximum available stock (${newItem.stock}) already in cart for ${newItem.name}.`;
           set({ errorMessage: msg });
           return { ok: false, error: msg };
         }
+
+        const nextVariantQty = Math.min(
+          currentVariantQty + requestedQty,
+          maxForVariant
+        );
+        const addedDelta = nextVariantQty - currentVariantQty;
 
         const nextItems = existingItem
           ? currentItems.map((item) =>
@@ -115,10 +145,7 @@ export const useCartStore = create<CartState>()(
                     price: newItem.price,
                     image: newItem.image,
                     stock: newItem.stock,
-                    quantity: Math.min(
-                      item.quantity + requestedQty,
-                      newItem.stock
-                    ),
+                    quantity: nextVariantQty,
                   }
                 : item
             )
@@ -127,20 +154,20 @@ export const useCartStore = create<CartState>()(
               {
                 ...newItem,
                 variant,
-                quantity: Math.min(requestedQty, newItem.stock),
+                quantity: nextVariantQty,
               },
             ];
 
         set({ items: nextItems, errorMessage: "" });
 
         const ownerId = get().activeOwnerId;
-        if (isLoggedInOwner(ownerId)) {
+        if (isLoggedInOwner(ownerId) && addedDelta > 0) {
           void fetch("/api/cart", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               productId: newItem.productId,
-              quantity: requestedQty,
+              quantity: addedDelta,
               variant,
             }),
           })
@@ -184,14 +211,22 @@ export const useCartStore = create<CartState>()(
 
       increaseQuantity: (productId, variant = "Standard") => {
         const targetVariant = normalizeVariant(variant);
-        const target = get().items.find(
+        const currentItems = get().items;
+        const target = currentItems.find(
           (item) =>
             item.productId === productId &&
             normalizeVariant(item.variant) === targetVariant
         );
         if (!target) return;
 
-        if (target.quantity >= target.stock) {
+        const otherVariantsQty = getAllocatedProductQty(
+          currentItems,
+          productId,
+          targetVariant
+        );
+        const maxForVariant = Math.max(0, target.stock - otherVariantsQty);
+
+        if (target.quantity >= maxForVariant) {
           set({
             errorMessage: `Only ${target.stock} unit(s) of ${target.name} are available.`,
           });
@@ -220,7 +255,8 @@ export const useCartStore = create<CartState>()(
 
       updateQuantity: (productId, variant, quantity) => {
         const targetVariant = normalizeVariant(variant);
-        const target = get().items.find(
+        const currentItems = get().items;
+        const target = currentItems.find(
           (item) =>
             item.productId === productId &&
             normalizeVariant(item.variant) === targetVariant
@@ -232,9 +268,15 @@ export const useCartStore = create<CartState>()(
           return;
         }
 
-        const clamped = Math.min(Math.floor(quantity), target.stock);
+        const otherVariantsQty = getAllocatedProductQty(
+          currentItems,
+          productId,
+          targetVariant
+        );
+        const maxForVariant = Math.max(1, target.stock - otherVariantsQty);
+        const clamped = Math.min(Math.floor(quantity), maxForVariant);
         const errorMsg =
-          quantity > target.stock
+          quantity > maxForVariant
             ? `Quantity adjusted to available stock (${target.stock}).`
             : "";
 

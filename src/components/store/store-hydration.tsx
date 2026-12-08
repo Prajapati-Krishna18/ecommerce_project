@@ -37,6 +37,14 @@ export default function StoreHydration() {
           void useNotificationsStore.getState().refreshUnreadCount();
         } else {
           useNotificationsStore.getState().resetForLogout();
+          const prevCartOwner = useCartStore.getState().activeOwnerId;
+          const prevWishOwner = useWishlistStore.getState().activeOwnerId;
+          if (prevCartOwner && prevCartOwner !== "guest") {
+            useCartStore.getState().resetForLogout();
+          }
+          if (prevWishOwner && prevWishOwner !== "guest") {
+            useWishlistStore.getState().resetForLogout();
+          }
         }
 
         // Avoid redundant sync calls on route change when user & owner haven't changed

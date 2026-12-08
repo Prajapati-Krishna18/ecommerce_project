@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { redirect } from "next/navigation";
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
@@ -29,31 +30,36 @@ export async function getSession() {
 }
 
 export async function getCurrentUser(): Promise<AuthenticatedUser | null> {
-  const session = await getSession();
-  const userId = session?.user?.id;
+  try {
+    const session = await getSession();
+    const userId = session?.user?.id;
 
-  if (!userId) {
+    if (!userId || !mongoose.isValidObjectId(userId)) {
+      return null;
+    }
+
+    await connectDB();
+
+    const dbUser = await User.findById(userId)
+      .select("name email image role isActive")
+      .lean();
+
+    if (!dbUser || !dbUser.isActive) {
+      return null;
+    }
+
+    return {
+      id: dbUser._id.toString(),
+      name: dbUser.name,
+      email: dbUser.email,
+      image: dbUser.image,
+      role: dbUser.role,
+      isActive: dbUser.isActive,
+    };
+  } catch (error) {
+    console.error("getCurrentUser error:", error);
     return null;
   }
-
-  await connectDB();
-
-  const dbUser = await User.findById(userId)
-    .select("name email image role isActive")
-    .lean();
-
-  if (!dbUser || !dbUser.isActive) {
-    return null;
-  }
-
-  return {
-    id: dbUser._id.toString(),
-    name: dbUser.name,
-    email: dbUser.email,
-    image: dbUser.image,
-    role: dbUser.role,
-    isActive: dbUser.isActive,
-  };
 }
 
 export async function requireUser(callbackUrl?: string): Promise<AuthenticatedUser> {
